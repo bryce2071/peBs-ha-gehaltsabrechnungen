@@ -261,6 +261,9 @@ class Kern:
         if name == "daten":
             return self.daten()
         if name == "aktualisieren":
+            if d.get("neu_lesen"):
+                for g in self.sp["gelesen"].values():
+                    g["v"] = 0  # beim nächsten Lauf neu lesen
             return await self.aktualisieren("hand")
         if name == "korrektur":
             erg = logik.korrektur_setzen(self.sp, d, zeit)

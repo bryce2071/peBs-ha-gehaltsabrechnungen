@@ -1,6 +1,10 @@
 daten:
 
 aktualisieren:
+  fields:
+    neu_lesen:
+      selector:
+        boolean:
 
 korrektur:
   fields:

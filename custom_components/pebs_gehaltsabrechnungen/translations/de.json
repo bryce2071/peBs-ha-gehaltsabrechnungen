@@ -19,7 +19,12 @@
     "aktualisieren": {
       "name": "Aktualisieren",
       "description": "Paperless und Kontoauszüge jetzt neu lesen und neu auswerten.",
-      "fields": {}
+      "fields": {
+        "neu_lesen": {
+          "name": "Alle neu lesen",
+          "description": "Jedes Dokument neu auslesen (sonst nur neue und geänderte)."
+        }
+      }
     },
     "korrektur": {
       "name": "Abrechnung korrigieren",

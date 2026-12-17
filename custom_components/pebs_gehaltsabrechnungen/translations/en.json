@@ -19,7 +19,12 @@
     "aktualisieren": {
       "name": "Refresh",
       "description": "Read Paperless and bank statements again and re-evaluate.",
-      "fields": {}
+      "fields": {
+        "neu_lesen": {
+          "name": "Read all again",
+          "description": "Read every document again (otherwise only new and changed ones)."
+        }
+      }
     },
     "korrektur": {
       "name": "Correct a payslip",
