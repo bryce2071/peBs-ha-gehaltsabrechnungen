@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.3.0";
+  const VERSION = "1.3.1";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2611,6 +2611,8 @@
         "<b>Konto:</b> Die Auszahlung (sonst das Netto) wird mit den Gutschriften in peBs Kontoauszüge verglichen – <ha-icon icon=\"mdi:bank-check\" style=\"--mdc-icon-size:15px;color:var(--success-color,#43a047)\"></ha-icon> passt, <ha-icon icon=\"mdi:bank-remove\" style=\"--mdc-icon-size:15px;color:#f47230\"></ha-icon> weicht ab, <ha-icon icon=\"mdi:bank-transfer-in\" style=\"--mdc-icon-size:15px;color:var(--error-color,#db4437)\"></ha-icon> Gutschrift ohne Abrechnung. Passt ein Betrag rund um „Auszahlungsbetrag“ auf den Cent zu einer Gutschrift, gilt er als Auszahlung (grünes Bank-Häkchen an der Auszahlung) – so stimmen auch schlecht gelesene Scans.",
         "<b>Jahressummen</b> oben je Jahr (Kopieren für die Steuererklärung) und unter jedem Arbeitgeber (Σ). Mit der Lohnsteuerbescheinigung wird die Summe Zeile für Zeile verglichen; stehen auf den Abrechnungen Jahreswerte, werden auch die geprüft.",
         "<b>Antippen</b> einer Zeile zeigt alle Beträge, die Quelle des Monats und den Link nach Paperless. <b>Korrigieren</b> überschreibt falsch Gelesenes (✎) – „Wie gelesen“ nimmt das zurück.",
+        "<b>Monat</b> (verbessert in 1.3.1): aus dem Text der Abrechnung („Abrechnungsmonat Mai 2025“), sonst aus dem Titel bzw. Dateinamen – auch „2025_Mai“ oder „Mai_2025“ –, erst dann aus dem Datum in Paperless (dann „geschätzt“).",
+        "<b>Nicht lesbare Beträge:</b> Meist sind es Scans oder Fotos – die Texterkennung in Paperless liest Bezeichnungen falsch („8rutto“ statt „Brutto“), verliert Spalten oder Beträge. Digitale PDFs vom Arbeitgeber werden ganz gelesen. Im Assistenten unter „Zu entscheiden“ › „Speichern“ steht das Dokument direkt über den Eingabefeldern (ab peBs Assistent 1.46.0) – dort abtippen.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen.",
       ]);
     }

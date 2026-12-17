@@ -71,6 +71,17 @@ def test_monat_aus_titel_und_datum():
     assert lesen.monat_finden("Lohnabrechnung Juli 2031", heute=HEUTE) == ("", "")  # zu weit in der Zukunft
 
 
+def test_monat_aus_dateinamen():
+    """Ab 1.3.1: Jahr vor dem Monatsnamen und Unterstriche wie in Dateinamen – vor dem Datum aus Paperless."""
+    for titel in ("Abrechnung_2025_Mai_4711_Musterfirma", "Lohnabrechnung 2025 Mai",
+                  "Entgelt-2025-Mai-Musterfirma", "Abrechnung_Mai_2025", "Mai.2025 Musterfirma"):
+        r = lesen.abrechnung_lesen(b.OHNE_MONAT, titel, "2025-06-03", HEUTE)
+        assert (r["monat"], r["monat_quelle"]) == ("2025-05", "titel"), titel
+    # kein Monat: Wörter, die mit einem Monatsnamen anfangen, und Nummern sind keine Jahre
+    r = lesen.abrechnung_lesen(b.OHNE_MONAT, "Abrechnung_2025_Maier_4711", "2025-06-03", HEUTE)
+    assert (r["monat"], r["monat_quelle"]) == ("2025-06", "datum")
+
+
 def test_art():
     assert lesen.art_finden(b.OHNE_MONAT, b.KORREKTUR_TITEL) == "korrektur"
     assert lesen.art_finden(b.OHNE_MONAT, "Abrechnung Weihnachtsgeld 2026") == "sonder"

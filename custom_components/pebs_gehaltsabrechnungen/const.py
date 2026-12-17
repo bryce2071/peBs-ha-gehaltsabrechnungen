@@ -4,13 +4,14 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
 SPEICHER_SCHLUESSEL = DOMAIN
 # Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: erhöhen – dann wird jedes Dokument neu gelesen
-LESER_VERSION = 3  # 2: Formular-Abrechnungen und Lesefehler (1.1.0); 3: Auszahlung über das Konto, Personalnummer
+LESER_VERSION = 4  # 2: Formular-Abrechnungen und Lesefehler (1.1.0); 3: Auszahlung über das Konto, Personalnummer;
+# 4: Monat aus Dateinamen mit Jahr vor dem Monat („2025_Mai“, 1.3.1)
 
 STATIC_URL = f"/{DOMAIN}_dateien"
 KARTE_DATEI = "pebs-gehaltsabrechnungen-karte.js"

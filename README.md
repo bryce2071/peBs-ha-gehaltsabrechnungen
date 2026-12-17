@@ -6,7 +6,8 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Woher:** Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus **Paperless-ngx** (Zugang der Paperless-ngx-
   Integration von Home Assistant – kein eigener Token). Gefunden wird über den Dokumenttyp (Gehalts-, Lohn-, Entgelt-,
   Verdienstabrechnung, Bezügemitteilung, Lohnsteuerbescheinigung …; weitere Namen in den Einstellungen) und über den
-  Titel („Gehaltsabrechnung März 2026“). Die Integration liest nur.
+  Titel („Gehaltsabrechnung März 2026“). Die Integration liest nur. Der Monat kommt aus dem Text, sonst aus dem Titel
+  bzw. Dateinamen (ab 1.3.1 auch „2025_Mai“, „Mai_2025“), erst dann aus dem Datum in Paperless.
 - **Hochladen** immer über den **peBs Assistenten**: Die Knöpfe der Karte springen in seinen Upload (mit Link zurück).
   Nach der Texterkennung legt der Assistent die Abrechnung in Paperless ab – sie zählt dann hier mit. Was direkt in
   Paperless landet, zählt genauso.

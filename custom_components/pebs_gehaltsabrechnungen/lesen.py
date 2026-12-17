@@ -195,7 +195,9 @@ _MON_STICH_ZAHL = re.compile(_STICH + r"\s*[:.]?\s*(?P<monat>\d{1,2})\s*[./-]\s*
 _MON_ZEITRAUM = re.compile(
     r"(?:zeitraum|periode|vom)\s*[:.]?\s*(?P<t>\d{1,2})\.(?P<monat>\d{1,2})\.(?P<jahr>\d{4})\s*(?:-|–|bis)\s*"
     r"\d{1,2}\.\d{1,2}\.\d{4}", re.IGNORECASE)
-_MON_NAME = re.compile(r"(?<![a-zäöü])" + _MNAME + r"[\s/.-]*(?P<jahr>\d{4})\b", re.IGNORECASE)
+_MON_NAME = re.compile(r"(?<![a-zäöü])" + _MNAME + r"[\s/._-]*(?P<jahr>\d{4})(?!\d)", re.IGNORECASE)
+# Dateinamen: Jahr vor dem Monatsnamen („Lohnabrechnung_2025_Mai_…“, „2025 Mai“) – ab 1.3.1
+_MON_JAHR_NAME = re.compile(r"(?<!\d)(?P<jahr>(?:19|20)\d{2})[\s/._-]+" + _MNAME + r"(?![a-zäöü])", re.IGNORECASE)
 _MON_ISO = re.compile(r"(?<!\d)(?P<jahr>(?:19|20)\d{2})[-_./](?P<monat>0[1-9]|1[0-2])(?!\d)")
 _MON_ZAHL = re.compile(r"(?<![\d.])(?P<monat>0?[1-9]|1[0-2])[/.-](?P<jahr>(?:19|20)\d{2})(?![\d.])")
 _KORREKTUR = re.compile(r"korrektur|r" + _U + r"ckrechnung|nachberechnung|berichtig|storno", re.IGNORECASE)
@@ -238,9 +240,9 @@ def monat_finden(text: str, titel: str = "", datum: str = "", heute: date | None
             if wert:
                 return wert, "text"
     t = str(titel or "")
-    for muster in (_MON_NAME, _MON_ISO, _MON_ZAHL):
-        m = muster.search(t)
-        if m:
+    for muster in (_MON_NAME, _MON_JAHR_NAME, _MON_ISO, _MON_ZAHL):
+        # jeden Treffer prüfen: in „…_Mai_4711_…“ ist 4711 kein Jahr, danach kommt „2025_Mai“
+        for m in muster.finditer(t):
             g = m.groupdict()
             wert = _monat(g.get("jahr"), _monat_name(g["mname"]) if g.get("mname") else g.get("monat"), heute)
             if wert:
