@@ -145,7 +145,7 @@
       "fields": {
         "layout": {
           "name": "Show structure",
-          "description": "neueste, wenigste (read worst) or a Paperless ID – digits and names masked."
+          "description": "neueste, wenigste (read worst), alle (up to 12) or a Paperless ID – digits and names masked."
         },
         "lstb": {
           "name": "Wage tax certificate",

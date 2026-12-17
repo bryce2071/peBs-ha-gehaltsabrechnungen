@@ -507,6 +507,17 @@ _ERLAUBT = {
     "kv", "rv", "av", "pv", "alv", "vwl", "bav", "umlage", "zusatzbeitrag", "sachbezug", "abzug", "abzüge", "bezüge",
     "einbehalten", "kirchensteuer", "zur", "zum", "der", "die", "und", "für", "von", "bis", "ev", "rk", "rv-an",
     "kv-an", "pv-an", "av-an", "bezeichnung", "menge", "faktor", "prozent", "std", "stunden", "tage", "lohnart",
+    # Monate, Korrektur und Sonderzahlung, Wörter der Lohnsteuerbescheinigung, übliche Kopfwörter
+    "januar", "februar", "märz", "maerz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november",
+    "dezember", "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "okt", "nov", "dez", "korrektur",
+    "rückrechnung", "rueckrechnung", "nachberechnung", "berichtigung", "storno", "sonderzahlung", "einmalzahlung",
+    "urlaubsgeld", "weihnachtsgeld", "einbehaltene", "einbehaltener", "bescheinigungszeitraum", "arbeitnehmer",
+    "arbeitnehmer-", "arbeitgeber", "arbeitgeber-", "zuschuss", "anteil/-zuschuss", "steuerfreie",
+    "sachbezüge", "versorgungsbezüge", "zeile", "anzahl", "ct", "a)", "b)", "c)", "vom", "gesetzlichen", "sozialen",
+    "privaten", "ohne", "einschl", "des", "ehegatten", "lebenspartners", "ehegatten/lebenspartners", "nur", "bei",
+    "konfessionsverschiedener", "ehe", "ausdruck", "elektronischen", "steuerklasse", "stkl", "kinderfreibetrag",
+    "kinderfreibeträge", "konfession", "kk", "beitragssatz", "satz", "auszahlung", "netto-bezüge",
+    "brutto-bezüge", "gesamt", "persönliche", "be-/abzüge", "netto", "brutto",
 }
 
 

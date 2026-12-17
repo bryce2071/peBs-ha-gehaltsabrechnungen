@@ -145,7 +145,7 @@
       "fields": {
         "layout": {
           "name": "Aufbau zeigen",
-          "description": "neueste, wenigste (am schlechtesten gelesen) oder eine Paperless-Kennung – Ziffern und Namen unkenntlich."
+          "description": "neueste, wenigste (am schlechtesten gelesen), alle (bis zu 12) oder eine Paperless-Kennung – Ziffern und Namen unkenntlich."
         },
         "lstb": {
           "name": "Lohnsteuerbescheinigung",

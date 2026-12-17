@@ -310,6 +310,9 @@ class Kern:
                   einstellungen={k: v for k, v in self.sp["einstellungen"].items()},
                   korrekturen=len(self.sp["korrekturen"]))
         wahl = d.get("layout")
+        if wahl == "alle":
+            dg["layouts"] = await self._layouts(bool(d.get("lstb")))
+            wahl = None
         if wahl:
             docs = [x for x in self._dokumente() if x.get("doc_art") == ("lstb" if d.get("lstb") else "abrechnung")]
             if str(wahl).isdigit():
@@ -336,6 +339,30 @@ class Kern:
                                    "monat_aus": r["monat_quelle"], "art": r["art"]}
                     dg["layout"] = {"id": ziel["id"], "zeilen": lesen.maskiert(text), **erkannt}
         return dg
+
+    async def _layouts(self, lstb: bool) -> list[dict[str, Any]]:
+        """Aufbau aller Abrechnungen (oder Bescheinigungen) ohne Inhalt – höchstens 12, ohne leere."""
+        zugang = quellen.paperless_zugang(self.hass)
+        if zugang is None:
+            return []
+        docs = sorted((x for x in self._dokumente() if x.get("doc_art") == ("lstb" if lstb else "abrechnung")
+                       and not x.get("leer")), key=lambda x: (x.get("datum") or "", x["id"]))[:12]
+        aus: list[dict[str, Any]] = []
+        for nr, x in enumerate(docs, 1):
+            try:
+                text = await quellen.paperless_text(self.hass, zugang, x["id"])
+            except quellen.QuellenFehler as err:
+                aus.append({"nr": nr, "id": x["id"], "fehler": str(err)})
+                continue
+            if lstb:
+                r = lesen.lstb_lesen(text, "", "")
+                erkannt: dict[str, Any] = {"felder": sorted(r["werte"]), "jahr_aus": r["jahr_quelle"]}
+            else:
+                r = lesen.abrechnung_lesen(text, x.get("titel") or "", x.get("datum") or "")
+                erkannt = {"felder": sorted(r["werte"]), "wege": r["quelle"], "jahreswerte": sorted(r["jahr"]),
+                           "monat": r["monat"], "monat_aus": r["monat_quelle"], "art": r["art"]}
+            aus.append({"nr": nr, "id": x["id"], **erkannt, "zeilen": lesen.maskiert(text, 70)})
+        return aus
 
     # ------------------------------------------------------------ Wo steht die Karte?
 

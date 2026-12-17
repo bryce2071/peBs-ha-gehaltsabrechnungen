@@ -203,3 +203,17 @@ def test_einrichtung_nur_einmal(hass: Any) -> None:
         assert (await flow.async_step_user())["reason"] == "single_instance_allowed"
 
     asyncio.run(ablauf())
+
+
+def test_diagnose_alle_aufbauten(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    Paperless().einbauen(monkeypatch)
+
+    async def ablauf() -> None:
+        await _einrichten(hass)
+        await _dienst(hass, "aktualisieren")
+        dg = await _dienst(hass, "diagnose", {"layout": "alle"})
+        assert [x["nr"] for x in dg["layouts"]] == [1, 2] and dg["layouts"][0]["monat"] == "2026-01"
+        assert "Mustermann" not in str(dg) and "2.578,22" not in str(dg)
+        assert len((await _dienst(hass, "diagnose", {"layout": "alle", "lstb": True}))["layouts"]) == 1
+
+    asyncio.run(ablauf())
