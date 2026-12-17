@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -35,6 +35,12 @@ KONTO_SEITE = 1000
 KONTO_SEITEN_MAX = 5
 ASSISTENT_DOMAIN = "pebs_assistent"
 ASSISTENT_SIGNAL = "pebs_assistent_neu"  # neue Auswertung im Assistenten (z. B. eine hochgeladene Abrechnung)
+# Claude liest Scans (ab 1.4.0): Dokumente mit nicht lesbaren Werten gehen an peBs Assistent (ab 1.48.0, Dienst
+# werte_lesen); Claude sieht die Seiten als Bilder und schlägt die Werte vor – übernommen wird erst nach Bestätigung
+LESEN_DIENST = "werte_lesen"
+LESEN_EREIGNIS = "pebs_assistent_werte_gelesen"
+LESEN_MAX_JE_LAUF = 12  # so viele Dokumente gehen je Lauf höchstens neu an Claude
+LESEN_NACHLAUF_S = 5  # nach der Meldung des Assistenten so lange warten, dann die Werte holen
 ZEITLIMIT_S = 60
 
 # Takt

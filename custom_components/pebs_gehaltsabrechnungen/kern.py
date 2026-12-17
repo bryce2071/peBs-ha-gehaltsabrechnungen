@@ -21,6 +21,7 @@ from . import lesen, logik, quellen
 from .const import (
     ART_NAMEN,
     ASSISTENT_DOMAIN,
+    DOMAIN,
     ASSISTENT_SIGNAL,
     FELD_NAMEN,
     FELDER,
@@ -28,6 +29,10 @@ from .const import (
     KARTE_TYP,
     KONTO_EREIGNIS,
     KONTO_SIGNAL,
+    LESEN_DIENST,
+    LESEN_EREIGNIS,
+    LESEN_MAX_JE_LAUF,
+    LESEN_NACHLAUF_S,
     LESER_VERSION,
     LSTB_NAMEN,
     NACHFRIST_TAGE,
@@ -108,6 +113,9 @@ class Kern:
             self._abmelden.append(async_dispatcher_connect(
                 self.hass, signal, callback(lambda *_a, t=teil: self._anstossen(t))))
         self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, callback(lambda _e: self._anstossen("konto"))))
+        # Claude hat einen Scan gelesen (peBs Assistent, ab 1.4.0): Werte gleich abholen
+        self._abmelden.append(self.hass.bus.async_listen(LESEN_EREIGNIS, callback(
+            lambda e: self._lesen_anstossen() if e.data.get("herkunft") == DOMAIN else None)))
 
     @callback
     def async_stop(self) -> None:
@@ -164,6 +172,7 @@ class Kern:
             else:
                 self.konto = {"da": False, "aus": True, "je_ag": {}}
             await self._rechnen()
+            await self._lesen()
             self.stand.update(zeit=dt_util.now().isoformat(timespec="seconds"), laeuft=False, fehler=fehler, grund=grund)
             self._speichern()
             if fehler:
@@ -218,12 +227,73 @@ class Kern:
     async def _rechnen(self) -> None:
         self._rechnung += 1
         nr = self._rechnung
-        sp = {k: copy.deepcopy(self.sp[k]) for k in ("einstellungen", "arbeitgeber", "korrekturen")}
+        sp = {k: copy.deepcopy(self.sp[k]) for k in ("einstellungen", "arbeitgeber", "korrekturen", "lesen")}
         sp["gelesen"] = {}
+        sp["einstellungen"]["lesen_da"] = self._lesen_da()  # nur für die Auswertung, nicht gespeichert
         erg = await self.hass.async_add_executor_job(
             logik.auswerten, copy.deepcopy(self._dokumente()), sp, copy.deepcopy(self.konto), dt_util.now().date())
         if nr == self._rechnung:  # inzwischen neu gerechnet – das Neuere gilt
             self.erg = erg
+
+    # ------------------------------------------------------------ Claude liest Scans (ab 1.4.0)
+
+    def _lesen_da(self) -> bool:
+        return self.hass.services.has_service(ASSISTENT_DOMAIN, LESEN_DIENST)
+
+    async def _lesen(self) -> None:
+        """Stand aus peBs Assistent holen und neue Scans schicken (unter der Sperre). Die Werte kommen als Vorschlag
+        unter „Zu entscheiden“; übernommen wird erst nach Bestätigung."""
+        if not self._lesen_da():
+            return
+        geaendert = 0
+        try:
+            r = await self.hass.services.async_call(ASSISTENT_DOMAIN, LESEN_DIENST,
+                                                    {"aktion": "stand", "herkunft": DOMAIN},
+                                                    blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 – der Assistent startet gerade neu o. Ä.
+            _LOGGER.warning("%s: Stand von „Claude liest“ nicht abrufbar: %s", NAME, err)
+            return
+        geaendert += logik.lesen_stand_uebernehmen(self.sp, (r or {}).get("eintraege"))
+        if geaendert:
+            await self._rechnen()
+        anfragen = (self.erg.get("lesen_anfragen") or [])[:LESEN_MAX_JE_LAUF]
+        if anfragen:
+            pfad = ((await self.ort()).get("eigen") or {}).get("pfad") or ""
+            zeit = dt_util.now().isoformat(timespec="seconds")
+            for a in anfragen:
+                daten = {"aktion": "neu", "herkunft": DOMAIN, "schluessel": a["schluessel"], "titel": a["titel"],
+                         "paperless_id": a["pid"], "felder": a["felder"], "hinweis": a["hinweis"],
+                         "kontext": a["kontext"], "wann": "sofort", **({"pfad": pfad} if pfad else {})}
+                try:
+                    antwort = await self.hass.services.async_call(ASSISTENT_DOMAIN, LESEN_DIENST, daten,
+                                                                  blocking=True, return_response=True)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("%s: Scan nicht an Claude gegeben: %s", NAME, err)
+                    break
+                if (antwort or {}).get("ok"):
+                    logik.lesen_angefragt(self.sp, a, antwort, zeit)
+                    geaendert += 1
+                else:
+                    _LOGGER.warning("%s: Scan nicht an Claude gegeben: %s", NAME, (antwort or {}).get("fehler"))
+        if geaendert:
+            self._speichern()
+            await self._rechnen()
+
+    async def _lesen_gesperrt(self) -> None:
+        async with self._sperre:
+            await self._lesen()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    @callback
+    def _lesen_anstossen(self) -> None:
+        if "lesen" in self._nachlauf:
+            return
+
+        async def los(_jetzt: Any = None) -> None:
+            self._nachlauf.pop("lesen", None)
+            await self._lesen_gesperrt()
+
+        self._nachlauf["lesen"] = async_call_later(self.hass, LESEN_NACHLAUF_S, los)
 
     async def _nach_aenderung(self) -> None:
         self._speichern()
@@ -251,6 +321,7 @@ class Kern:
             "fremde": e.get("fremde") or [], "bank_zugeordnet": e.get("bank_zugeordnet", 0),
             "felder": [{"key": f, "name": FELD_NAMEN[f]} for f in FELDER], "arten": ART_NAMEN, "lstb_namen": LSTB_NAMEN,
             "assistent": self.hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"),
+            "lesen": {**(e.get("lesen") or {}), "an": self.sp["einstellungen"]["claude_lesen"], "da": self._lesen_da()},
         }
 
     def offen(self) -> dict[str, int]:
@@ -303,6 +374,8 @@ class Kern:
                                     str(d.get("aktion") or ""), d.get("werte") or {}, zeit)
             if erg.get("ok"):
                 await self._nach_aenderung()
+                if erg.get("lesen"):  # „Claude lesen lassen“: gleich an den Assistenten
+                    self.hass.async_create_task(self._lesen_gesperrt())
                 return {"ok": True, "text": erg.get("text") or "Gespeichert."}
             return {"ok": False, "fehler": erg.get("fehler") or "Nicht gespeichert."}
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}

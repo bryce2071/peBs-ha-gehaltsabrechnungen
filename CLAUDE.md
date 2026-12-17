@@ -42,6 +42,16 @@
   - Ab 1.3.1 (`LESER_VERSION` 4): `_MON_JAHR_NAME` (Jahr vor dem Monatsnamen, „2025_Mai“), `_MON_NAME` auch mit „_“;
     im Titel zählt jeder Treffer (`finditer`), nicht nur der erste („_Mai_4711_“ ist kein Jahr).
   - `logik.py` – `auswerten` (Arbeitgeber: `_bank_zuordnen` – Absender der genau passenden Gutschrift, `_arbeitgeber_festlegen` – von Hand, Korrespondent oder bei `ALLGEMEIN` der Absender; Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
+  - Ab 1.4.0 – Claude liest Scans: `braucht_lesen` (wirksames Dokument), `lesen_anfragen` (Ergebnis `lesen_anfragen` in
+    `auswerten`; Status „neu“ = Knopf, sonst nur mit `einstellungen.claude_lesen` und nie zweimal), `lesen_felder`
+    (Abrechnung: monat + `FELDER`; Bescheinigung: jahr + `LSTB_FELDER`), `HINWEIS_ABRECHNUNG`/`HINWEIS_LSTB` (gehen als
+    `hinweis` an Claude), Stand je Dokument in `sp["lesen"][pid]` (`_lesen_sauber`: status neu|angefragt|laeuft|
+    beantwortet|abgebrochen|fehler, auftrag, werte, unsicher, antwort, entscheidung uebernommen|verworfen),
+    `lesen_stand_uebernehmen` (nur der zuletzt geschickte Auftrag), Vorschlag `d:<pid>:vorschlag` (`vorschlag_felder`
+    – nur Fehlendes oder anders Gelesenes, Handwerte bleiben; `_vorschlag_eintrag`, Aktionen vorschlag, neu_lesen,
+    vorschlag_weg; „Beträge nicht lesbar“ entfällt, solange ein Vorschlag offen ist), `_lesen_hinweis`/`_lesen_knopf`
+    (`einstellungen.lesen_da` setzt der Kern nur für die Auswertung), `lesen_uebersicht` (Anzahlen für Karte und
+    Diagnose `claude_liest`).
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
 
@@ -49,5 +59,10 @@
 
 - **peBs Assistent:** „Zu entscheiden“ über `assistent_offen` (Gruppen `fehlt`, `pruefen`; Einträge mit `aktionen`, `felder`, `art: "hochladen"`) und `assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`) – Aufbau siehe README des Assistenten. Hochladen über `window.pebsAssistent.oeffnen(hass, { ansicht: "hochladen", titel, zurueck, zurueckText, herkunft })` (ohne `ziel` – der Assistent kennt Gehaltsabrechnungen nicht als Weitergabe-Ziel), Sprung zu den Entscheidungen mit `{ ansicht: "entscheiden", ziel: DOMAIN, gruppe }`. Signal `pebs_assistent_neu` → Paperless nach `NACHLAUF_S` neu lesen.
 - **peBs Kontoauszüge:** `pebs_kontoauszuege.daten` (`teile: ["kategorien_namen"]`) für die Gehaltskategorien (`quellen.gehalt_gutschriften`: Lohn/Gehalt im Namen, z. B. „Einnahmen/Lohn / Gehalt“), dann `pebs_kontoauszuege.buchungen` mit `kategorie` bzw. `suche` (Suchwort des Arbeitgebers), `richtung: "ein"`, `von`, `auswertung: true`, Seiten (`pro_seite`, `seite`, Antwort `seiten`); Felder der Buchung `id`, `datum`, `betrag`, `gegenpartei`, `zweck`. Signal `pebs_kontoauszuege_neu`, Ereignis `pebs_kontoauszuege_import`.
+- **peBs Assistent – Werte lesen** (ab Assistent 1.48.0): `kern._lesen` ruft `pebs_assistent.werte_lesen` mit
+  `aktion: stand` (herkunft = DOMAIN; Einträge mit schluessel `d<pid>`, auftrag, status, werte, unsicher, antwort) und
+  für jede Anfrage `aktion: neu` (schluessel, titel, paperless_id, felder, hinweis, kontext, wann sofort, pfad). Das
+  Ereignis `pebs_assistent_werte_gelesen` (herkunft) löst nach `LESEN_NACHLAUF_S` das Abholen aus. Ändern sich Dienst,
+  Felder oder Antwort im Assistenten (`werte_lesen.py`), hier mitziehen.
 - **Paperless-ngx-Integration:** Zugang aus `entry.data` (`url`, `api_key`, `verify_ssl`) wie in peBs Krankenkassenleistungen.
 - Karte: die Bausteine „Rückmeldung beim Speichern“, „Animierter Aktualisieren-Knopf“, „✕ zum Leeren“, „Markieren und kopieren“ und „Weitergeben“ sind dieselben wie in allen peBs-Karten (übernommen aus peBs Kostenaufstellung 1.1.1, dort aus peBs Kontoauszüge 1.24.0) – Änderungen dort hierher mitziehen.

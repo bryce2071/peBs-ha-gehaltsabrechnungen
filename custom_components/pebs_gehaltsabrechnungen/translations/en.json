@@ -141,6 +141,10 @@
         "pruefen_ab": {
           "name": "Check from",
           "description": "Report missing months only from this year on (empty = from the first payslip)."
+        },
+        "claude_lesen": {
+          "name": "Claude reads scans",
+          "description": "Send unreadable scans to peBs Assistent: Claude looks at the pages and proposes the values (default: on)."
         }
       }
     },

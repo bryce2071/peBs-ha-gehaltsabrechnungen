@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.3.1";
+  const VERSION = "1.4.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2292,6 +2292,16 @@
           <div class="klein">Zwei Abrechnungen in einem Monat, geschätzter Monat, nicht lesbare Beträge, abweichende Gutschrift oder Lohnsteuerbescheinigung – ${pa ? "entschieden wird im peBs Assistenten." : "korrigieren geht unten in der Zeile („Korrigieren“)."}</div>
           ${pa ? `<div class="knoepfe"><button class="k haupt" data-aktion="zumAssistenten|pruefen"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten prüfen</button></div>` : ""}</div></div>`);
       }
+      const le = d.lesen || {};
+      const liest = (le.angefragt || 0) + (le.laeuft || 0);
+      if (le.da && (le.vorschlaege || liest)) {
+        const teile = [];
+        if (le.vorschlaege) teile.push(`${le.vorschlaege} ${le.vorschlaege === 1 ? "Vorschlag" : "Vorschläge"} zum Bestätigen`);
+        if (liest) teile.push(`${liest} ${liest === 1 ? "Scan" : "Scans"} in Arbeit`);
+        aus.push(`<div class="hinweis"><ha-icon icon="mdi:text-recognition"></ha-icon><div><div class="t">Claude liest Scans</div>
+          <div class="klein">${teile.join(" · ")}. ${le.vorschlaege ? "Mit dem Dokument vergleichen, bei Bedarf ändern und übernehmen – im peBs Assistenten unter „Zu entscheiden“." : "Die Werte kommen als Vorschlag in den peBs Assistenten unter „Zu entscheiden“; bis du sie übernimmst, zählt nur, was gelesen ist."}</div>
+          ${le.vorschlaege && pa ? `<div class="knoepfe"><button class="k haupt" data-aktion="zumAssistenten|pruefen"><ha-icon icon="mdi:open-in-app"></ha-icon>Vorschläge prüfen</button></div>` : ""}</div></div>`);
+      }
       for (const h of d.hinweise || []) {
         if (this._agAus(h.ag)) continue;
         aus.push(`<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><div>${esc(h.text)}${h.monat ? ` <button class="k mini" data-aktion="zeige|${esc(h.monat)}">Ansehen</button>` : ""}</div></div>`);
@@ -2533,14 +2543,16 @@
     _einstHtml() {
       const e = this._d.einstellungen || {};
       const f = this._form?.art === "einst" ? this._form.werte : null;
-      const w = f || { nur_admins: e.nur_admins, konto: e.konto, pruefen_ab: e.pruefen_ab || "", typen: (e.typen || []).join(", "), typen_lstb: (e.typen_lstb || []).join(", ") };
+      const w = f || { nur_admins: e.nur_admins, konto: e.konto, claude_lesen: e.claude_lesen !== false, pruefen_ab: e.pruefen_ab || "", typen: (e.typen || []).join(", "), typen_lstb: (e.typen_lstb || []).join(", ") };
       const pl = this._d.paperless || {};
+      const le = this._d.lesen || {};
       const typen = (pl.typen || []).map((t) => `${t.name} (${t.anzahl}${t.art === "lstb" ? ", Bescheinigung" : ""})`).join(", ");
       const kt = this._d.konto || {};
       return `<div class="einst">
         <h4><ha-icon icon="mdi:cog-outline"></ha-icon>Einstellungen</h4>
         <label class="haken"><input type="checkbox" data-f="nur_admins" ${w.nur_admins ? "checked" : ""} data-aktion="einstForm"> Nur Administratoren sehen die Gehaltsdaten (empfohlen)</label>
         <label class="haken"><input type="checkbox" data-f="konto" ${w.konto ? "checked" : ""} data-aktion="einstForm"> Gutschriften mit peBs Kontoauszüge abgleichen</label>
+        <label class="haken"><input type="checkbox" data-f="claude_lesen" ${w.claude_lesen ? "checked" : ""} data-aktion="einstForm"> Scans, die sich nicht lesen lassen, von Claude lesen lassen (Werte als Vorschlag)${le.da === false ? " – braucht peBs Assistent ab 1.48.0" : ""}</label>
         <div class="feld">
           <label><span>Fehlende Monate melden ab Jahr</span><input data-f="pruefen_ab" value="${esc(w.pruefen_ab)}" placeholder="leer = ab der ersten Abrechnung" inputmode="numeric" data-aktion="einstForm"></label>
           <label class="breit"><span>Weitere Dokumenttypen in Paperless, die Gehaltsabrechnungen sind (mit Komma)</span><input data-f="typen" value="${esc(w.typen)}" placeholder="z. B. Lohnzettel, Monatsabrechnung" data-aktion="einstForm"></label>
@@ -2557,6 +2569,7 @@
           "<b>Suchwort fürs Konto</b>: Damit werden die Gutschriften in peBs Kontoauszüge gefunden (Vorschlag: das längste Wort des Namens). <b>Zahltag</b> „im Voraus“ z. B. für Beamte – sonst kommt das Gehalt zum Monatsende oder danach.",
           "<b>Zusammenfassen</b>: dieselbe Firma unter zwei Namen in Paperless (z. B. nach einer Umfirmierung) – die Abrechnungen zählen dann zusammen.",
           "<b>Ausblenden</b>: Arbeitgeber wird nicht geprüft und zählt nicht in den Summen (z. B. ein alter Minijob).",
+          "<b>Claude liest Scans</b> (neu in 1.4.0, Standard an): Gehaltsabrechnungen und Lohnsteuerbescheinigungen, deren Werte die Texterkennung nicht lesen konnte, gibt die Integration an den peBs Assistenten (ab 1.48.0). Claude sieht sich die Seiten als Bilder an und schlägt die Werte vor – übernommen wird erst, wenn du bestätigst. Jedes Dokument geht dafür nur einmal an Claude; aus = nur noch über den Knopf „Claude lesen lassen“ am Eintrag.",
         ])}
         <div class="klein">Version ${VERSION}</div>
       </div>`;
@@ -2613,6 +2626,7 @@
         "<b>Antippen</b> einer Zeile zeigt alle Beträge, die Quelle des Monats und den Link nach Paperless. <b>Korrigieren</b> überschreibt falsch Gelesenes (✎) – „Wie gelesen“ nimmt das zurück.",
         "<b>Monat</b> (verbessert in 1.3.1): aus dem Text der Abrechnung („Abrechnungsmonat Mai 2025“), sonst aus dem Titel bzw. Dateinamen – auch „2025_Mai“ oder „Mai_2025“ –, erst dann aus dem Datum in Paperless (dann „geschätzt“).",
         "<b>Nicht lesbare Beträge:</b> Meist sind es Scans oder Fotos – die Texterkennung in Paperless liest Bezeichnungen falsch („8rutto“ statt „Brutto“), verliert Spalten oder Beträge. Digitale PDFs vom Arbeitgeber werden ganz gelesen. Im Assistenten unter „Zu entscheiden“ › „Speichern“ steht das Dokument direkt über den Eingabefeldern (ab peBs Assistent 1.46.0) – dort abtippen.",
+        "<b>Claude liest Scans</b> (neu in 1.4.0): Fehlen nach dem Einlesen Beträge, Steuern und Abzüge oder ist der Monat nur geschätzt, gibt die Integration das Dokument an den peBs Assistenten. Claude sieht sich die Seiten als Bilder an und liest alle Werte – den Monat, Brutto, Steuern, Sozialversicherung, Netto, Auszahlung bzw. die Zeilen der Lohnsteuerbescheinigung. Unter „Zu entscheiden“ › „Von Claude gelesen“ steht dann das Dokument mit den Feldern, die fehlten oder anders gelesen waren – vorausgefüllt, mit dem bisher Gelesenen darunter; was Claude unsicher war, ist markiert. „Übernehmen“ speichert sie wie ein Korrigieren (zurück geht es mit „Wie gelesen“), „Verwerfen“ lässt alles, wie es ist, „Neu lesen lassen“ schickt das Dokument noch einmal an Claude. Bis du übernimmst, zählt nur das Gelesene. Oben steht, wie viele Scans Claude gerade liest und wie viele Vorschläge warten.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen.",
       ]);
     }
@@ -2668,7 +2682,7 @@
     _a_einstForm() {
       if (this._form?.art !== "einst") {
         const e = this._d.einstellungen || {};
-        this._form = { art: "einst", werte: { nur_admins: e.nur_admins, konto: e.konto, pruefen_ab: e.pruefen_ab || "", typen: (e.typen || []).join(", "), typen_lstb: (e.typen_lstb || []).join(", ") } };
+        this._form = { art: "einst", werte: { nur_admins: e.nur_admins, konto: e.konto, claude_lesen: e.claude_lesen !== false, pruefen_ab: e.pruefen_ab || "", typen: (e.typen || []).join(", "), typen_lstb: (e.typen_lstb || []).join(", ") } };
         this._formAusFeldern(".einst > .feld, .einst > label.haken");
       }
     }
@@ -2780,7 +2794,7 @@
       const w = this._form.werte;
       const jahr = String(w.pruefen_ab || "").trim();
       if (jahr && !/^\d{4}$/.test(jahr)) return this._sp.speichern(knopf, async () => "„Fehlende Monate melden ab“ bitte als Jahr, z. B. 2020.");
-      return this._speichern(knopf, "einstellungen", { nur_admins: !!w.nur_admins, konto: !!w.konto, pruefen_ab: jahr, typen: w.typen || "", typen_lstb: w.typen_lstb || "" }, () => { this._form = null; });
+      return this._speichern(knopf, "einstellungen", { nur_admins: !!w.nur_admins, konto: !!w.konto, claude_lesen: !!w.claude_lesen, pruefen_ab: jahr, typen: w.typen || "", typen_lstb: w.typen_lstb || "" }, () => { this._form = null; });
     }
 
     async _a_agSpeichern(key, _x, knopf) {

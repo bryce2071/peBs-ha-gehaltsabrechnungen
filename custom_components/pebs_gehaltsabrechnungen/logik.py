@@ -138,10 +138,12 @@ def speicher_sauber(roh: Any) -> dict[str, Any]:
             "typen": _liste(e.get("typen")),
             "typen_lstb": _liste(e.get("typen_lstb")),
             "pruefen_ab": str(e.get("pruefen_ab") or "")[:4] if str(e.get("pruefen_ab") or "")[:4].isdigit() else "",
+            "claude_lesen": bool(e.get("claude_lesen", True)),
         },
         "arbeitgeber": {},
         "korrekturen": {},
         "gelesen": {},
+        "lesen": {},
     }
     for key, a in list((sp.get("arbeitgeber") or {}).items())[:MAX_ARBEITGEBER * 3]:
         if isinstance(a, dict) and isinstance(key, str) and key:
@@ -154,6 +156,11 @@ def speicher_sauber(roh: Any) -> dict[str, Any]:
     for pid, g in (sp.get("gelesen") or {}).items():
         if isinstance(g, dict) and str(pid).isdigit():
             aus["gelesen"][str(pid)] = g
+    for pid, l in list((sp.get("lesen") or {}).items())[:MAX_KORREKTUREN]:
+        if isinstance(l, dict) and str(pid).isdigit():
+            ll = _lesen_sauber(l)
+            if ll:
+                aus["lesen"][str(pid)] = ll
     return aus
 
 
@@ -651,7 +658,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
     fremde = sorted(({"name": txt(max(gs, key=lambda g: g["datum"]).get("gegenpartei"), 80), "anzahl": len(gs),
                       "erste": min(g["datum"] for g in gs)[:7], "letzte": max(g["datum"] for g in gs)[:7]}
                      for gs in fremd.values()), key=lambda x: x["letzte"], reverse=True)
-    offen = _offene(arbeitgeber, zeilen, summen, ohne_monat, wirksam, heute)
+    lesen_sp = sp.get("lesen") or {}
+    offen = _offene(arbeitgeber, zeilen, summen, ohne_monat, wirksam, heute, lesen_sp, einst)
     hinweise.extend(offen["hinweise"])
     jahre_alle = sorted({z["monat"][:4] for z in zeilen} | set(gesamt), reverse=True)
     return {
@@ -662,6 +670,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         "entscheidungen": offen["entscheidungen"], "konto": konto_stat, "fremde": fremde,
         "bank_zugeordnet": sum(1 for d in abrechnungen if d.get("bank_partei")),
         "dokumente": len(abrechnungen), "bescheinigungen": len(bescheinigungen),
+        "lesen_anfragen": lesen_anfragen(wirksam, lesen_sp, einst),
+        "lesen": lesen_uebersicht(lesen_sp, offen["vorschlaege"]),
     }
 
 
@@ -777,7 +787,10 @@ HOCHLADEN = {"key": "hochladen", "name": "Hochladen", "icon": "mdi:file-upload-o
 
 
 def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], summen: dict[str, Any],
-            ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date) -> dict[str, Any]:
+            ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date,
+            lesen: dict[str, Any] | None = None, einst: dict[str, Any] | None = None) -> dict[str, Any]:
+    lesen = lesen or {}
+    da = bool((einst or {}).get("lesen_da", True))  # peBs Assistent mit „Werte lesen“ ist da (ab 1.4.0)
     namen = {a["key"]: a["name"] for a in arbeitgeber}
     aus = {a["key"] for a in arbeitgeber if a["aus"]}
     fehlt: list[dict[str, Any]] = []
@@ -901,16 +914,19 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                                         "pflicht": True, "wert": d["monat"]}],
                             "aktionen": [{"key": "monat", "name": "Monat speichern", "icon": "mdi:calendar-check",
                                           "formular": True, "haupt": True}]})
-        if not any(f in w for f in ("brutto", "steuer_brutto", "netto", "auszahlung")):
+        stand = lesen.get(str(d["id"])) or {}
+        if not any(f in w for f in ("brutto", "steuer_brutto", "netto", "auszahlung")) and not _vorschlag_offen(stand):
+            grund = "Kein Text in Paperless (Scan ohne Texterkennung?)" if d.get("leer") else \
+                "Die Beträge ließen sich nicht lesen – bitte eintragen."
             pruefen.append({"id": f"d:{d['id']}:werte", "datum": str(d.get("datum") or "")[:10] or None,
                             "titel": f"Beträge nicht lesbar: {monat_name(d['monat'])}", "unter": namen.get(d["ag"], ""),
                             "paperless_id": d["id"],
-                            "hinweis": "Kein Text in Paperless (Scan ohne Texterkennung?)" if d.get("leer") else
-                                       "Die Beträge ließen sich nicht lesen – bitte eintragen.",
+                            "hinweis": " ".join(x for x in (grund, _lesen_hinweis(stand)) if x),
                             "felder": [{"key": f, "name": FELD_NAMEN[f], "typ": "zahl", "einheit": "€", "schritt": 0.01,
                                         "pflicht": f == "brutto"} for f in ("brutto", "netto", "auszahlung")],
                             "aktionen": [{"key": "werte", "name": "Speichern", "icon": "mdi:content-save-outline",
                                           "formular": True, "haupt": True},
+                                         *_lesen_knopf(stand, da),
                                          {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
                                           "icon": "mdi:file-hidden"}]})
     for d in wirksam:
@@ -928,6 +944,18 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                                        for k in kandidaten),
                                      {"key": "ignorieren", "icon": "mdi:file-hidden",
                                       "name": "Keine Lohnsteuerbescheinigung" if lstb else "Keine Gehaltsabrechnung"}]})
+    # Von Claude gelesen (ab 1.4.0): Vorschlag mit den Werten, die fehlen oder anders gelesen waren
+    vorschlaege = 0
+    for d in wirksam:
+        stand = lesen.get(str(d["id"])) or {}
+        if not _vorschlag_offen(stand) or d.get("art") == "ignorieren" or \
+                d.get("doc_art") not in ("abrechnung", "lstb"):
+            continue
+        felder = vorschlag_felder(d, stand, heute)
+        if not felder:
+            continue
+        vorschlaege += 1
+        pruefen.append(_vorschlag_eintrag(d, stand, felder, namen))
     for d in wirksam:
         if d.get("doc_art") == "lstb" and not d.get("jahr") and d.get("art") != "ignorieren":
             pruefen.append({"id": f"d:{d['id']}:jahr", "titel": f"Jahr fehlt: {d.get('titel') or 'Bescheinigung'}",
@@ -944,10 +972,13 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
          "leer": "Alle Gehaltsabrechnungen sind da.", "eintraege": fehlt, "verworfen": verworfen_f},
         {"key": "pruefen", "titel": "Gehaltsabrechnungen prüfen", "icon": "mdi:file-search-outline",
          "text": "Was sich beim Einlesen nicht sicher klären ließ: zwei Abrechnungen in einem Monat, geschätzter Monat, "
-                 "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe.",
+                 "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe. „Von "
+                 "Claude gelesen“: Claude hat einen Scan angesehen und schlägt die Werte vor – mit dem Dokument "
+                 "vergleichen, bei Bedarf ändern und übernehmen.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
-    return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise}
+    return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,
+            "vorschlaege": vorschlaege}
 
 
 def _datum_de(iso: str) -> str:
@@ -1067,7 +1098,7 @@ def arbeitgeber_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
 
 def einstellungen_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
     e = sp["einstellungen"]
-    for feld in ("nur_admins", "konto"):
+    for feld in ("nur_admins", "konto", "claude_lesen"):
         if feld in d:
             e[feld] = bool(d.get(feld))
     for feld in ("typen", "typen_lstb"):
@@ -1163,6 +1194,18 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
             if not w:
                 return {"ok": False, "fehler": "Bitte mindestens das Brutto eintragen."}
             return korrektur_setzen(sp, {"paperless_id": pid, "werte": w}, zeit)
+        if aktion == "neu_lesen":
+            sp["lesen"][pid] = {"status": "neu", "zeit": zeit}
+            return {"ok": True, "lesen": True,
+                    "text": "Claude liest den Scan – der Vorschlag erscheint danach hier unter „Zu entscheiden“."}
+        if aktion == "vorschlag_weg":
+            st = sp["lesen"].get(pid)
+            if not st or not _vorschlag_offen(st):
+                return {"ok": False, "fehler": "Dazu gibt es keinen Vorschlag (mehr)."}
+            st.update(entscheidung="verworfen", entschieden=zeit)
+            return {"ok": True, "text": "Vorschlag verworfen – es gilt, was gelesen bzw. eingetragen ist."}
+        if aktion == "vorschlag":
+            return _vorschlag_uebernehmen(sp, pid, werte or {}, zeit)
         if aktion == "ignorieren":
             korrektur_setzen(sp, {"paperless_id": pid, "art": "ignorieren"}, zeit)
             return {"ok": True, "text": "Zählt nicht mehr."}
@@ -1177,6 +1220,284 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
             return {**r, "text": f"Zu {ziel['name']} gelegt."} if r.get("ok", True) else r
         return {"ok": False, "fehler": "Unbekannte Aktion."}
     return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht (mehr)."}
+
+
+# ---------------------------------------------------------------- Claude liest Scans (ab 1.4.0)
+
+LESEN_STATUS = ("neu", "angefragt", "laeuft", "beantwortet", "abgebrochen", "fehler")
+LESEN_ENTSCHEIDUNG = ("uebernommen", "verworfen")
+_LESEN_FELDER = (*FELDER, "monat", "jahr")
+
+# Was Claude lesen soll – geht mit jedem Auftrag an den Assistenten (werte_lesen › hinweis)
+HINWEIS_ABRECHNUNG = (
+    "Gehaltsabrechnung (Entgelt-, Lohn- oder Verdienstabrechnung) eines Monats. Lies die Werte dieses "
+    "Abrechnungsmonats – nicht die Jahreswerte (kumuliert, laufendes Jahr, Jahressumme) und nie Arbeitgeberanteile. "
+    "brutto = Gesamt-Brutto; steuer_brutto = steuerpflichtiges Brutto (Steuer-Brutto); lohnsteuer, soli, "
+    "kirchensteuer = einbehaltene Steuern des Monats; kv, rv, av, pv = Arbeitnehmeranteile zur Kranken-, Renten-, "
+    "Arbeitslosen- und Pflegeversicherung; netto = Netto-Verdienst (gesetzliches Netto); auszahlung = "
+    "Auszahlungsbetrag bzw. Überweisung aufs Konto; monat = Abrechnungsmonat. Steht ein Abzug nicht auf der "
+    "Abrechnung (z. B. keine Kirchensteuer): null.")
+HINWEIS_LSTB = (
+    "Ausdruck der elektronischen Lohnsteuerbescheinigung (amtliches Muster). brutto = Zeile 3 Bruttoarbeitslohn; "
+    "lohnsteuer = Zeile 4; soli = Zeile 5; kirchensteuer = Zeile 6 und 7 zusammen; rv = Zeile 23 a "
+    "(Arbeitnehmeranteil Rentenversicherung); kv = Zeile 25; pv = Zeile 26; av = Zeile 27; jahr = Jahr des "
+    "Bescheinigungszeitraums. Leere Zeile: null.")
+
+
+def _lesen_sauber(st: dict[str, Any]) -> dict[str, Any]:
+    """Stand „Claude liest“ je Dokument prüfen – Unbekanntes fällt weg."""
+    status = st.get("status") if st.get("status") in LESEN_STATUS else ""
+    if not status:
+        return {}
+    aus: dict[str, Any] = {"status": status}
+    for k in ("auftrag", "angefragt", "beantwortet", "entschieden", "zeit"):
+        if txt(st.get(k), 40):
+            aus[k] = txt(st.get(k), 40)
+    if st.get("entscheidung") in LESEN_ENTSCHEIDUNG:
+        aus["entscheidung"] = st["entscheidung"]
+    werte: dict[str, Any] = {}
+    for f, v in (st.get("werte") or {}).items() if isinstance(st.get("werte"), dict) else []:
+        if f not in _LESEN_FELDER:
+            continue
+        if v is None:
+            werte[f] = None
+        elif f == "monat":
+            if monat_ok(v):
+                werte[f] = monat_ok(v)
+        elif f == "jahr":
+            if str(v).isdigit() and 1990 <= int(v) <= 2100:
+                werte[f] = int(v)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e8:
+            werte[f] = r2(v)
+    if werte:
+        aus["werte"] = werte
+    unsicher = [f for f in st.get("unsicher") or [] if isinstance(f, str) and f in _LESEN_FELDER]
+    if unsicher:
+        aus["unsicher"] = unsicher[:20]
+    for k, n in (("antwort", 600), ("fehler", 300)):
+        if txt(st.get(k), n):
+            aus[k] = txt(st.get(k), n)
+    return aus
+
+
+def _vorschlag_offen(st: dict[str, Any]) -> bool:
+    return st.get("status") == "beantwortet" and not st.get("entscheidung") and bool(st.get("werte"))
+
+
+def braucht_lesen(d: dict[str, Any]) -> bool:
+    """Lohnt es, Claude den Scan lesen zu lassen? (wirksames Dokument; von Hand Eingetragenes bleibt)"""
+    if d.get("art") == "ignorieren" or d.get("hand"):
+        return False
+    w = d.get("werte") or {}
+    if d.get("doc_art") == "lstb":
+        return not d.get("jahr") or any(f not in w for f in ("brutto", "lohnsteuer")) or \
+            not any(f in w for f in SV_FELDER)
+    if d.get("doc_art") != "abrechnung":
+        return False
+    if d.get("leer") or any(f not in w for f in ("brutto", "netto", "auszahlung")):
+        return True
+    return not any(f in w for f in (*STEUER_FELDER, *SV_FELDER)) or d.get("monat_quelle") == "datum" or \
+        not monat_ok(d.get("monat"))
+
+
+def lesen_felder(doc_art: str) -> list[dict[str, Any]]:
+    """Felder für werte_lesen im Assistenten."""
+    if doc_art == "lstb":
+        return [{"key": "jahr", "name": "Jahr der Bescheinigung", "typ": "jahr"},
+                *({"key": f, "name": LSTB_NAMEN[f], "typ": "zahl", "einheit": "€"} for f in LSTB_FELDER)]
+    return [{"key": "monat", "name": "Abrechnungsmonat", "typ": "monat"},
+            *({"key": f, "name": FELD_NAMEN[f], "typ": "zahl", "einheit": "€"} for f in FELDER)]
+
+
+def _was(d: dict[str, Any]) -> str:
+    if d.get("doc_art") == "lstb":
+        return f"Lohnsteuerbescheinigung {d.get('jahr') or ''}".strip()
+    return f"Gehaltsabrechnung {monat_name(d['monat'])}" if monat_ok(d.get("monat")) else \
+        (txt(d.get("titel"), 80) or "Gehaltsabrechnung")
+
+
+def lesen_anfragen(wirksam: list[dict[str, Any]], lesen_sp: dict[str, Any], einst: dict[str, Any]
+                   ) -> list[dict[str, Any]]:
+    """Dokumente, die an Claude gehen: von Hand angestoßene („neu“) – und, wenn eingeschaltet, alle, die sich nicht
+    lesen ließen und noch nie bei Claude waren. Neueste zuerst."""
+    an = bool(einst.get("claude_lesen", True))
+    aus: list[dict[str, Any]] = []
+    for d in sorted(wirksam, key=lambda d: (str(d.get("datum") or ""), str(d["id"])), reverse=True):
+        if d.get("doc_art") not in ("abrechnung", "lstb"):
+            continue
+        st = lesen_sp.get(str(d["id"])) or {}
+        if st.get("status") != "neu" and (st or not an or not braucht_lesen(d)):
+            continue
+        was = _was(d)
+        aus.append({"pid": int(d["id"]), "schluessel": f"d{d['id']}", "titel": txt(was, 120),
+                    "felder": lesen_felder(d["doc_art"]),
+                    "hinweis": HINWEIS_LSTB if d.get("doc_art") == "lstb" else HINWEIS_ABRECHNUNG,
+                    "kontext": f"{was} – für peBs Gehaltsabrechnungen; die Texterkennung in Paperless konnte die Werte "
+                               "nicht sicher lesen."})
+    return aus
+
+
+def lesen_angefragt(sp: dict[str, Any], anfrage: dict[str, Any], antwort: dict[str, Any], zeit: str) -> None:
+    sp["lesen"][str(anfrage["pid"])] = {"status": "angefragt", "auftrag": txt(antwort.get("auftrag"), 40),
+                                        "angefragt": zeit}
+
+
+def lesen_stand_uebernehmen(sp: dict[str, Any], eintraege: Any) -> int:
+    """Stand aus peBs Assistent (werte_lesen › stand) übernehmen – nur für den Auftrag, der zuletzt von hier kam.
+    Antwort: Zahl der geänderten Dokumente."""
+    n = 0
+    for e in eintraege if isinstance(eintraege, list) else []:
+        m = re.fullmatch(r"d(\d{1,12})", str((e or {}).get("schluessel") or "")) if isinstance(e, dict) else None
+        if not m:
+            continue
+        pid = m.group(1)
+        alt = sp["lesen"].get(pid)
+        if alt is None or alt.get("status") == "neu" or alt.get("auftrag") != e.get("auftrag"):
+            continue
+        status = {"geplant": "angefragt", "faellig": "angefragt", "laeuft": "laeuft", "beantwortet": "beantwortet",
+                  "abgebrochen": "abgebrochen", "fehler": "fehler"}.get(str(e.get("status") or ""))
+        if not status:
+            continue
+        neu = dict(alt, status=status)
+        if status == "beantwortet":
+            neu.update(werte=e.get("werte") or {}, unsicher=e.get("unsicher") or [], antwort=e.get("antwort") or "",
+                       beantwortet=e.get("beantwortet") or "")
+        elif status == "fehler":
+            neu["fehler"] = e.get("fehler") or ""
+        neu = _lesen_sauber(neu)
+        if neu != alt:
+            sp["lesen"][pid] = neu
+            n += 1
+    return n
+
+
+def _lesen_hinweis(st: dict[str, Any]) -> str:
+    """Satz für „Beträge nicht lesbar“: was Claude gerade tut bzw. getan hat."""
+    status = st.get("status")
+    if status in ("neu", "angefragt"):
+        return "Claude soll die Werte aus dem Scan lesen – der Vorschlag erscheint dann hier."
+    if status == "laeuft":
+        return "Claude liest die Werte gerade aus dem Scan – der Vorschlag erscheint dann hier."
+    if status == "beantwortet" and st.get("entscheidung") == "verworfen":
+        return "Claudes Vorschlag hast du verworfen."
+    if status == "beantwortet":
+        return "Claude konnte im Scan nichts sicher lesen" + (f" ({st['antwort']})" if st.get("antwort") else "") + "."
+    if status in ("fehler", "abgebrochen"):
+        return "Claude hat den Scan nicht gelesen" + (f" ({st['fehler']})" if st.get("fehler") else "") + "."
+    return ""
+
+
+def _lesen_knopf(st: dict[str, Any], da: bool) -> list[dict[str, Any]]:
+    """„Claude lesen lassen“ – nicht, solange Claude schon dran ist oder ohne peBs Assistent."""
+    if not da or st.get("status") in ("neu", "angefragt", "laeuft"):
+        return []
+    return [{"key": "neu_lesen", "name": "Neu von Claude lesen lassen" if st else "Claude lesen lassen",
+             "icon": "mdi:text-recognition"}]
+
+
+def vorschlag_felder(d: dict[str, Any], st: dict[str, Any], heute: date) -> list[dict[str, Any]]:
+    """Felder für „Von Claude gelesen“: nur, was fehlt oder anders gelesen war – vorausgefüllt mit Claudes Wert. Von
+    Hand Eingetragenes bleibt außen vor."""
+    w = d.get("werte") or {}
+    pw = st.get("werte") or {}
+    unsicher = set(st.get("unsicher") or [])
+    hand = set(d.get("hand") or [])
+    lstb = d.get("doc_art") == "lstb"
+    aus: list[dict[str, Any]] = []
+
+    def notiz(f: str, bisher: str) -> str:
+        return " · ".join(x for x in (bisher, "Claude ist unsicher – bitte genau prüfen" if f in unsicher else "") if x)
+
+    if lstb:
+        j = pw.get("jahr")
+        if isinstance(j, int) and 1990 <= j <= heute.year and j != d.get("jahr") and d.get("jahr_quelle") != "hand":
+            aus.append({"key": "jahr", "name": "Jahr", "typ": "zahl", "schritt": 1, "min": 1990, "max": heute.year,
+                        "wert": j, "hinweis": notiz("jahr", f"bisher: {d['jahr']}" if d.get("jahr") else "bisher: keins")})
+    else:
+        m = monat_ok(pw.get("monat"))
+        if m and m != d.get("monat") and d.get("monat_quelle") != "hand":
+            bisher = (f"bisher: {monat_name(d['monat'])}{' (geschätzt)' if d.get('monat_quelle') == 'datum' else ''}"
+                      if monat_ok(d.get("monat")) else "bisher: keiner")
+            aus.append({"key": "monat", "name": "Abrechnungsmonat (JJJJ-MM)", "typ": "text", "wert": m,
+                        "hinweis": notiz("monat", bisher)})
+    for f in (LSTB_FELDER if lstb else FELDER):
+        v = pw.get(f)
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or f in hand:
+            continue
+        alt = w.get(f)
+        if isinstance(alt, (int, float)) and abs(alt - v) < 0.005:
+            continue
+        bisher = f"bisher gelesen: {_euro(alt)}" if isinstance(alt, (int, float)) else "bisher nicht gelesen"
+        aus.append({"key": f, "name": LSTB_NAMEN[f] if lstb else FELD_NAMEN[f], "typ": "zahl", "einheit": "€",
+                    "schritt": 0.01, "wert": v, "hinweis": notiz(f, bisher)})
+    return aus
+
+
+def _vorschlag_eintrag(d: dict[str, Any], st: dict[str, Any], felder: list[dict[str, Any]],
+                       namen: dict[str, str]) -> dict[str, Any]:
+    unsicher = [x["name"] for x in felder if x["key"] in set(st.get("unsicher") or [])]
+    teile = ["Claude hat den Scan gelesen. Hier steht nur, was fehlte oder anders gelesen war – mit dem Dokument "
+             "vergleichen, bei Bedarf ändern und übernehmen."]
+    if unsicher:
+        teile.append(f"Unsicher: {', '.join(unsicher)}.")
+    if st.get("antwort"):
+        teile.append(f"Claude: {st['antwort']}")
+    return {"id": f"d:{d['id']}:vorschlag", "datum": str(d.get("datum") or "")[:10] or None,
+            "titel": f"Von Claude gelesen: {_was(d)}", "unter": namen.get(d.get("ag"), "") or txt(d.get("titel"), 80),
+            "paperless_id": d["id"], "hinweis": " ".join(teile), "felder": felder,
+            "aktionen": [{"key": "vorschlag", "name": "Übernehmen", "icon": "mdi:check-all", "formular": True,
+                          "haupt": True},
+                         {"key": "neu_lesen", "name": "Neu lesen lassen", "icon": "mdi:text-recognition"},
+                         {"key": "vorschlag_weg", "name": "Verwerfen", "icon": "mdi:close"}]}
+
+
+def lesen_uebersicht(lesen_sp: dict[str, Any], vorschlaege: int) -> dict[str, int]:
+    """Für Karte und Diagnose – nur Anzahlen."""
+    z = {"angefragt": 0, "laeuft": 0, "beantwortet": 0, "fehler": 0, "uebernommen": 0, "verworfen": 0}
+    for st in lesen_sp.values():
+        status = st.get("status")
+        if status in ("neu", "angefragt"):
+            z["angefragt"] += 1
+        elif status == "laeuft":
+            z["laeuft"] += 1
+        elif status in ("fehler", "abgebrochen"):
+            z["fehler"] += 1
+        elif status == "beantwortet":
+            z["beantwortet"] += 1
+            if st.get("entscheidung") in LESEN_ENTSCHEIDUNG:
+                z[st["entscheidung"]] += 1
+    z["vorschlaege"] = vorschlaege
+    return z
+
+
+def _vorschlag_uebernehmen(sp: dict[str, Any], pid: str, werte: dict[str, Any], zeit: str) -> dict[str, Any]:
+    """„Übernehmen“ unter „Von Claude gelesen“: die Felder (wie angezeigt oder geändert) als Korrektur speichern."""
+    st = sp["lesen"].get(pid)
+    if not st or not _vorschlag_offen(st):
+        return {"ok": False, "fehler": "Dazu gibt es keinen Vorschlag (mehr)."}
+    k: dict[str, Any] = {"paperless_id": pid}
+    w = {f: werte.get(f) for f in FELDER if werte.get(f) not in (None, "")}
+    if w:
+        k["werte"] = w
+    if werte.get("monat") not in (None, ""):
+        m = monat_ok(str(werte.get("monat")).strip())
+        if not m:
+            return {"ok": False, "fehler": "Monat bitte als JJJJ-MM, z. B. 2026-03."}
+        k["monat"] = m
+    jahr = str(werte.get("jahr") or "").split(".")[0].strip()
+    if jahr:
+        if not (jahr.isdigit() and 1990 <= int(jahr) <= 2100):
+            return {"ok": False, "fehler": "Jahr bitte als Zahl, z. B. 2025."}
+        k["jahr"] = jahr
+    if len(k) == 1:
+        return {"ok": False, "fehler": "Nichts zu übernehmen – Werte eintragen oder „Verwerfen“."}
+    r = korrektur_setzen(sp, k, zeit)
+    if not r.get("ok", True):
+        return r
+    st.update(entscheidung="uebernommen", entschieden=zeit)
+    n = len(w) + ("monat" in k) + ("jahr" in k)
+    return {"ok": True, "text": f"Übernommen – {n} {'Wert' if n == 1 else 'Werte'}. Ändern geht jederzeit über "
+                                "„Korrigieren“ in der Zeile."}
 
 
 # ---------------------------------------------------------------- Diagnose (nur Zahlen)
@@ -1219,4 +1540,5 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
         "mit_kandidaten": sum(1 for d in abr if d.get("kandidaten")),
         "auszahlung_ueber_konto": sum(1 for z in erg.get("zeilen") or [] for d in z.get("dokumente") or []
                                       if d.get("auszahlung_konto")),
+        "claude_liest": erg.get("lesen") or {}, "an_claude": len(erg.get("lesen_anfragen") or []),
     }

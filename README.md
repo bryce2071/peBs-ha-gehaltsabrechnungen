@@ -66,6 +66,27 @@ Die Integration bietet `assistent_offen` und `assistent_entscheiden` an – der 
 - **Gehaltsabrechnungen prüfen:** zwei Abrechnungen im Monat (Korrektur oder Sonderzahlung?), geschätzter oder fehlender
   Monat, nicht lesbare Beträge, abweichende Gutschrift („Passt so“), Lohnsteuerbescheinigung passt nicht zur Summe,
   Arbeitgeber vermutlich beendet.
+- **Von Claude gelesen** (ab 1.4.0): Vorschläge aus gescannten Dokumenten – siehe unten.
+
+## Claude liest Scans (ab 1.4.0)
+
+Fehlen nach dem Einlesen Brutto, Netto oder Auszahlung, Steuern und Sozialversicherung zugleich, ist der Monat nur
+aus dem Datum geschätzt – oder fehlen in einer Lohnsteuerbescheinigung Zeilen oder das Jahr –, gibt die Integration
+das Dokument an den peBs Assistenten (ab 1.48.0, Dienst `werte_lesen`). Die Claude-Aufgabe sieht sich die Seiten
+dort als Bilder an und liest alle Werte: Monat, Brutto, Steuer-Brutto, Lohnsteuer, Solidaritätszuschlag,
+Kirchensteuer, die vier Sozialversicherungen (Arbeitnehmeranteile), Netto und Auszahlung bzw. die Zeilen 3–7, 23 a
+und 25–27 der Lohnsteuerbescheinigung.
+
+- Jedes Dokument geht nur einmal an Claude (höchstens 12 je Lauf, die neuesten zuerst); von Hand Eingetragenes nicht.
+- Die Werte kommen als **Vorschlag** unter „Zu entscheiden“ › „Gehaltsabrechnungen prüfen“ › „Von Claude gelesen“:
+  das Dokument steht darüber, die Felder sind vorausgefüllt – nur die, die fehlten oder anders gelesen waren, mit dem
+  bisher Gelesenen darunter; was Claude unsicher war, ist markiert. **Übernehmen** speichert sie wie „Korrigieren“
+  (zurück mit „Wie gelesen“), **Verwerfen** lässt alles, wie es ist, **Neu lesen lassen** schickt das Dokument noch
+  einmal an Claude. Bis dahin zählt nur das Gelesene.
+- „Beträge nicht lesbar“ sagt, ob Claude gerade liest; dort gibt es auch „Claude lesen lassen“ (z. B. wenn die
+  Einstellung aus ist).
+- Einstellung `claude_lesen` (Zahnrad, Standard an). Die Karte zeigt oben, wie viele Scans Claude liest und wie viele
+  Vorschläge warten.
 
 ## Einrichten
 
@@ -90,6 +111,10 @@ peBs Kontoauszüge (Kontoabgleich).
   Dokumente) – keine Beträge.
 - Steuer-ID, Sozialversicherungsnummer, Bankverbindung und Namen werden nicht gelesen. Die Diagnose liefert nur
   Anzahlen; ihr „Aufbau“ zeigt Bezeichnungen mit unkenntlichen Ziffern und Namen.
+- Claude liest Scans (ab 1.4.0, abschaltbar): Die Claude-Aufgabe des peBs Assistenten sieht das Dokument als Bild –
+  so, wie sie dort jedes hochgeladene Dokument liest – und gibt nur die Beträge, den Monat bzw. das Jahr zurück, nie
+  Nummern oder Namen. Die Werte holt diese Integration beim Assistenten ab (nur Administratoren), die Karte des
+  Assistenten zeigt sie nicht; im Speicher stehen sie bis zur Entscheidung als Vorschlag.
 
 ## Dienste
 
@@ -99,9 +124,10 @@ peBs Kontoauszüge (Kontoabgleich).
 | `pebs_gehaltsabrechnungen.aktualisieren` | Paperless und Kontoauszüge neu lesen |
 | `pebs_gehaltsabrechnungen.korrektur` | Monat, Art (`regulaer`, `sonder`, `korrektur`, `ignorieren`), Beträge oder Arbeitgeber eines Dokuments von Hand; `zuruecksetzen` |
 | `pebs_gehaltsabrechnungen.arbeitgeber` | Name, Person, Beginn, Ende, Suchwort, Zahltag (`ende`/`voraus`), Zusammenfassen, Ausblenden, Monat ohne Abrechnung |
-| `pebs_gehaltsabrechnungen.einstellungen` | `nur_admins`, `konto`, `typen`, `typen_lstb`, `pruefen_ab` |
+| `pebs_gehaltsabrechnungen.einstellungen` | `nur_admins`, `konto`, `typen`, `typen_lstb`, `pruefen_ab`, `claude_lesen` |
 | `pebs_gehaltsabrechnungen.diagnose` | nur Anzahlen; `layout` (`neueste`, `wenigste` oder Paperless-Kennung) zeigt den Aufbau ohne Inhalt |
 | `pebs_gehaltsabrechnungen.assistent_offen` / `assistent_entscheiden` | „Zu entscheiden“ im peBs Assistenten |
 
 Neu gelesen wird stündlich, kurz nach einer neuen Auswertung im Assistenten und nach neuen Buchungen in peBs
-Kontoauszüge; je Lauf höchstens 60 neue Dokumente (der Rest gleich danach).
+Kontoauszüge; je Lauf höchstens 60 neue Dokumente (der Rest gleich danach). Was Claude gelesen hat, holt die
+Integration ab, sobald der Assistent das Ereignis `pebs_assistent_werte_gelesen` meldet (und bei jedem Lauf).

@@ -227,3 +227,70 @@ def test_diagnose_alle_aufbauten(hass: Any, monkeypatch: pytest.MonkeyPatch) -> 
         assert len((await _dienst(hass, "diagnose", {"layout": "alle", "lstb": True}))["layouts"]) == 1
 
     asyncio.run(ablauf())
+
+
+def test_claude_liest_scans(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ab 1.4.0: Was sich nicht lesen ließ, geht an peBs Assistent (werte_lesen); die Antwort kommt nach dem Ereignis
+    als Vorschlag unter „Zu entscheiden“. Assistent und Dokumente sind nachgebildet und erfunden."""
+    pl = Paperless()
+    pl.texte[2] = "Scan ohne lesbaren Text"
+    pl.einbauen(monkeypatch)
+    auftraege: dict[str, dict[str, Any]] = {}
+
+    def werte_lesen(call: Any) -> dict[str, Any]:
+        d = call.data
+        if d["aktion"] == "stand":
+            assert d["herkunft"] == DOMAIN
+            return {"ok": True, "eintraege": list(auftraege.values())}
+        assert d["aktion"] == "neu" and d["wann"] == "sofort" and d["felder"][0]["key"] in ("monat", "jahr")
+        auftraege[d["schluessel"]] = {"schluessel": d["schluessel"], "auftrag": f"q{d['paperless_id']}",
+                                      "status": "faellig", "werte": {}}
+        return {"ok": True, "auftrag": f"q{d['paperless_id']}"}
+
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        await _dienst(hass, "einstellungen", {"konto": False})
+        await _dienst(hass, "aktualisieren")
+        assert not hass.services.has_service("pebs_assistent", "werte_lesen")
+        d = await _dienst(hass, "daten")
+        assert d["lesen"]["da"] is False and d["lesen"]["an"] is True
+        # mit dem Assistenten: der Scan (2) geht an Claude – je Dokument nur einmal
+        hass.services.async_register("pebs_assistent", "werte_lesen", werte_lesen)
+        await _dienst(hass, "aktualisieren")
+        assert "d2" in auftraege and kern.sp["lesen"]["2"]["status"] == "angefragt"
+        neu = [x for x in hass.services.aufrufe if x[1] == "werte_lesen" and x[2]["aktion"] == "neu"]
+        await _dienst(hass, "aktualisieren")
+        assert len([x for x in hass.services.aufrufe if x[1] == "werte_lesen" and x[2]["aktion"] == "neu"]) == len(neu)
+        offen = await _dienst(hass, "assistent_offen")
+        nicht = next(e for e in offen["gruppen"][1]["eintraege"] if e["id"] == "d:2:werte")
+        assert "Claude soll die Werte" in nicht["hinweis"]
+        # Claude antwortet → Ereignis → Werte holen → Vorschlag
+        auftraege["d2"].update(status="beantwortet", werte={"monat": "2026-02", "brutto": 4100.0, "netto": 2750.0,
+                                                            "auszahlung": 2750.0}, unsicher=[], antwort="Gut lesbar.")
+        hass.bus.async_fire("pebs_assistent_werte_gelesen", {"herkunft": "anderes", "schluessel": "d2"})
+        assert not [g for g in hass.geplant if g[0] == 5]
+        hass.bus.async_fire("pebs_assistent_werte_gelesen", {"herkunft": DOMAIN, "schluessel": "d2"})
+        verzoegerung, los = next(g for g in hass.geplant if g[0] == 5)
+        await los()
+        offen = await _dienst(hass, "assistent_offen")
+        v = next(e for e in offen["gruppen"][1]["eintraege"] if e["id"] == "d:2:vorschlag")
+        assert {f["key"] for f in v["felder"]} >= {"brutto", "netto", "auszahlung"}
+        d = await _dienst(hass, "daten")
+        assert d["lesen"]["vorschlaege"] == 1 and d["lesen"]["da"] is True
+        werte = {f["key"]: f["wert"] for f in v["felder"]}
+        r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "pruefen", "id": "d:2:vorschlag",
+                                                          "aktion": "vorschlag", "werte": werte})
+        assert r["ok"], r
+        d = await _dienst(hass, "daten")
+        assert next(z for z in d["zeilen"] if z["monat"] == "2026-02")["werte"]["brutto"] == 4100.0
+        dg = await _dienst(hass, "diagnose")
+        assert dg["claude_liest"]["uebernommen"] == 1 and dg["claude_liest"]["vorschlaege"] == 0
+        # „Claude lesen lassen“ am Eintrag schickt sofort neu
+        r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "pruefen", "id": "d:1:werte",
+                                                          "aktion": "neu_lesen"})
+        assert r["ok"]
+        await hass.warten()
+        assert "d1" in auftraege and kern.sp["lesen"]["1"]["status"] == "angefragt"
+
+    asyncio.run(ablauf())

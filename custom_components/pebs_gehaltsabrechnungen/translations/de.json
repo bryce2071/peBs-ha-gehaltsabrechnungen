@@ -120,7 +120,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Nur Administratoren, Abgleich mit dem Konto, weitere Dokumenttypen, prüfen ab Jahr.",
+      "description": "Nur Administratoren, Abgleich mit dem Konto, weitere Dokumenttypen, prüfen ab Jahr, Claude liest Scans.",
       "fields": {
         "nur_admins": {
           "name": "Nur Administratoren",
@@ -141,6 +141,10 @@
         "pruefen_ab": {
           "name": "Prüfen ab",
           "description": "Fehlende Monate erst ab diesem Jahr melden (leer = ab der ersten Abrechnung)."
+        },
+        "claude_lesen": {
+          "name": "Claude liest Scans",
+          "description": "Nicht lesbare Scans an peBs Assistent geben: Claude sieht die Seiten an und schlägt die Werte vor (Standard: an)."
         }
       }
     },

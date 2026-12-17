@@ -116,6 +116,9 @@ einstellungen:
       example: "2020"
       selector:
         text:
+    claude_lesen:
+      selector:
+        boolean:
 
 diagnose:
   fields:
