@@ -117,3 +117,48 @@ Bescheinigungszeitraum 01.01.2025 - 31.12.2025
 5. Einbehaltener Solidaritätszuschlag von 3.                         0,00
 6. Einbehaltene Kirchensteuer des Arbeitnehmers von 3.             499,56
 """
+
+# Aufbau wie ein gescanntes Formular „Abrechnung der Brutto-Netto-Bezüge“: Text doppelt (erst nur die Bezeichnungen,
+# dann mit Beträgen), Beträge eine Zeile unter der Bezeichnung, Spalten in derselben Reihenfolge, Summenzeilen mit Σ,
+# Abschnitt „Jahreswerte“ mit Beträgen aus der Nachbarspalte und typischen Lesefehlern („Stever“, „Bntwo“, „4.040.00“)
+FORMULAR_SCAN = """\
+Abrechnung der Brutto-Netto-Bezüge Januar 2026
+Pers.-Nr. 12345 Geburtsdatum 01.01.1980 Steuer-ID 12345678901
+Krankenkasse Musterkasse KV / AN-Beitrag KV 14,60% / 1,25%
+KV RV AV PV
+monatlich 30 30 30 30
+1 Gehalt 4.000,00 EUR
+11 Fahrtkosten (AG) 40,00 EUR
+Gesamtbrutto
+Steuer / Sozialversicherung
+Steuer - Brutto Lohnsteuer Kirchensteuer SolZ KV - Brutto PV - Brutto Steuerrechtl. Abzüge
+RV - Brutto AV - Brutto KV - Beitrag PV - Beitrag RV - Beitrag AV - Beitrag SV - rechtl. Abzüge
+Σ Gesamtsumme
+Nettoentgelt
+Jahreswerte kumuliert Netto - Bezüge / Netto - Abzüge
+Gesamtbrutto Steuer - Brutto 9999 Sachbezug Job-Ticket -45,00 EUR
+Lohnsteuer Kirchensteuer
+Auszahlungsbetrag Auszahlungsbetrag
+Abrechnung der Brutto-Netto-Bezüge Januar 2026
+1 Gehalt 4.000,00 EUR
+Gesamtbrutto
+Steuer / Sozialversicherung 4.040,00 EUR
+Stever - Brutto Lohnsteuer Kirchensteuer SolZ KV - Bntwo PV - Brutto Steuerrechtl. Abzüge
+4.000,00 EUR 512,25 EUR 40,98 EUR 0,00 EUR 4.040,00 EUR 4.040.00 EUR 553,23 EUR
+Σ 4.000,00 EUR Σ 512,25 EUR Σ 40,98 EUR Σ 0,00 EUR Σ 4.040,00 EUR Σ 4.040,00 EUR Σ 553,23 EUR
+RV - Brutto AV - Brutto KV - Beitrag PV - Beitrag RV - Beitrag AV - Beitrag SV - rechtl. Abzüge
+4.040,00 EUR 4.040,00 EUR 345,42 EUR 72,72 EUR 375,72 EUR 52,52 EUR 846,38 EUR
+Σ Gesamtsumme
+Nettoentgeit
+2.640,39 EUR
+Jahreswerte kumuliert Netto - Bezüge / Netto - Abzüge
+Gesamtbrutto Steuer - Brutto 9999 Sachbezug Job-Ticket -45,00 EUR
+4.040,00 EUR 4.000,00 EUR
+Lohnsteuer Kirchensteuer
+512,25 EUR 40,98 EUR
+SolZ KV - Brutto
+0,00 EUR 4,040,00 EUR
+Bankverb. Überweisungsbetrag Auszahlungsbeirag Auszahlungsbetrag
+2.595,39 EUR 2,595,39 EUR IBAN: DE12 3456 7890 1234 5678 90
+2.595,39 EUR
+"""

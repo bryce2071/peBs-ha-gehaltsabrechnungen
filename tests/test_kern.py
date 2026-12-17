@@ -53,11 +53,19 @@ class Paperless:
 def _konto_anmelden(hass: Any) -> None:
     def buchungen(call: Any) -> dict[str, Any]:
         d = call.data
-        assert d["richtung"] == "ein" and d["suche"] == "Musterfirma"
+        assert d["richtung"] == "ein"
+        if d.get("kategorie"):
+            assert d["kategorie"] == "Einnahmen/Lohn / Gehalt"
+            return {"buchungen": [gutschrift("g9", "2026-03-27", 1200.0, "Beispiel Ausbildung GmbH")], "seiten": 1}
+        assert d["suche"] == "Musterfirma"
         return {"buchungen": [gutschrift("g1", "2026-01-29", 2578.22), gutschrift("g2", "2026-02-27", 2600.00)],
                 "seiten": 1}
 
+    def daten(call: Any) -> dict[str, Any]:
+        return {"kategorien_namen": ["Einnahmen/Kindergeld", "Einnahmen/Lohn / Gehalt", "Lebensmittel/Supermarkt"]}
+
     hass.services.async_register("pebs_kontoauszuege", "buchungen", buchungen)
+    hass.services.async_register("pebs_kontoauszuege", "daten", daten)
 
 
 async def _einrichten(hass: Any) -> Any:
@@ -90,6 +98,8 @@ def test_einrichten_lesen_dienste(hass: Any, monkeypatch: pytest.MonkeyPatch) ->
         jan = next(z for z in d["zeilen"] if z["monat"] == "2026-01")
         assert jan["status"] == "da" and jan["werte"]["auszahlung"] == 2578.22
         assert jan["konto"]["status"] == "ok"
+        assert d["fremde"] == [{"name": "Beispiel Ausbildung GmbH", "anzahl": 1, "erste": "2026-03",
+                                "letzte": "2026-03"}]
         feb = next(z for z in d["zeilen"] if z["monat"] == "2026-02")
         assert feb["konto"]["status"] == "abweichung" and feb["konto"]["diff"] == round(2600 - 2654.66, 2)
         lv = d["summen"]["musterfirma"]["2025"]["lstb"]

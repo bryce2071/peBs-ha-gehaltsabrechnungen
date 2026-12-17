@@ -46,6 +46,9 @@ _MONAT = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 MONATE_L = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November",
             "Dezember")
 OHNE = "ohne"  # Schlüssel für Abrechnungen ohne Korrespondent in Paperless
+# Korrespondenten, die keinen Arbeitgeber benennen – dann entscheidet die passende Gutschrift im Konto
+ALLGEMEIN = {"arbeitgeber", "lohnabrechnung", "gehaltsabrechnung", "lohn", "gehalt", "personalabteilung", "lohnbuero",
+             "lohnbuero-extern", "abrechnung", "firma", "unbekannt", "entgeltabrechnung", "personal", "hr", OHNE}
 RECHTSFORMEN = {"gmbh", "mbh", "ag", "kg", "ohg", "se", "co", "kgaa", "ug", "ev", "e", "v", "gbr", "eg", "partg",
                 "holding", "gruppe", "group", "deutschland", "germany", "und", "the", "der", "die", "das", "haftungs",
                 "beschränkt", "beschraenkt", "gesellschaft", "&", "ltd", "inc", "gmbh&co"}
@@ -244,9 +247,57 @@ def _wirksam(dok: dict[str, Any], sp: dict[str, Any]) -> dict[str, Any]:
         d["art_hand"] = True
     if k.get("jahr") and dok.get("doc_art") == "lstb":
         d["jahr"], d["jahr_quelle"] = k["jahr"], "hand"
-    roh_ag = k.get("arbeitgeber") or ag_schluessel(dok.get("korrespondent"))
-    d["ag"] = ag_aufloesen(sp, roh_ag)
+    d["ag_hand"] = k.get("arbeitgeber") or ""
+    d["ag_roh"] = ag_schluessel(dok.get("korrespondent"))
+    d["ag"] = ag_aufloesen(sp, d["ag_hand"] or d["ag_roh"])
     return d
+
+
+def _partei(g: dict[str, Any]) -> str:
+    return ag_schluessel(g.get("gegenpartei"))
+
+
+def _bank_zuordnen(docs: list[dict[str, Any]], gutschriften: list[dict[str, Any]]) -> None:
+    """Wer hat das Gehalt überwiesen? Gutschrift mit genau der Auszahlung (sonst dem Netto) rund um den Monat – kommt
+    sie eindeutig von einem Absender, steht er als bank_partei/bank_name an der Abrechnung."""
+    for d in docs:
+        if d.get("doc_art") != "abrechnung" or d.get("art") == "ignorieren" or not monat_ok(d.get("monat")):
+            continue
+        ziel = _betrag_fuer_konto(d.get("werte") or {})
+        if not ziel:
+            continue
+        m = d["monat"]
+        von = date(int(m[:4]), int(m[5:7]), 1) - timedelta(days=20)
+        bis = monatsende(m) + timedelta(days=20)
+        treffer = [g for g in gutschriften if (gd := _datum(g.get("datum"))) and von <= gd <= bis
+                   and abs(abs(float(g.get("betrag") or 0)) - ziel) <= 0.01 and _partei(g) != OHNE]
+        parteien = {_partei(g) for g in treffer}
+        if len(parteien) == 1:
+            d["bank_partei"] = parteien.pop()
+            d["bank_name"] = txt(max(treffer, key=lambda g: g["datum"]).get("gegenpartei"), 80)
+
+
+def _arbeitgeber_festlegen(docs: list[dict[str, Any]], sp: dict[str, Any]) -> None:
+    """Endgültiger Arbeitgeber je Dokument: von Hand → Korrespondent (wenn er einen Arbeitgeber benennt) → Absender der
+    passenden Gutschrift. Haben alle zugeordneten Abrechnungen eines allgemeinen Korrespondenten („Arbeitgeber“)
+    denselben Absender, gehören auch die übrigen dazu."""
+    je_roh: dict[str, set[str]] = {}
+    for d in docs:
+        if not d.get("ag_hand") and d["ag_roh"] in ALLGEMEIN and d.get("bank_partei"):
+            je_roh.setdefault(d["ag_roh"], set()).add(d["bank_partei"])
+    for d in docs:
+        if d.get("ag_hand"):
+            key, name = d["ag_hand"], ""
+        elif d["ag_roh"] not in ALLGEMEIN:
+            key, name = d["ag_roh"], d.get("korrespondent") or ""
+        elif d.get("bank_partei"):
+            key, name = d["bank_partei"], d.get("bank_name") or ""
+        elif len(je_roh.get(d["ag_roh"], ())) == 1:
+            key, name = next(iter(je_roh[d["ag_roh"]])), ""
+        else:
+            key, name = d["ag_roh"], d.get("korrespondent") or ""
+        d["ag"] = ag_aufloesen(sp, key)
+        d["ag_name"] = name
 
 
 def _betrag_fuer_konto(werte: dict[str, float]) -> float | None:
@@ -379,16 +430,27 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
     einst = sp["einstellungen"]
     jetzt_m = f"{heute.year:04d}-{heute.month:02d}"
     wirksam = [_wirksam(d, sp) for d in dokumente]
+    # Gutschriften: alle Gehaltseingänge (Kategorie im Konto) und die Treffer der Suchwörter
+    gehalt: dict[str, dict[str, Any]] = {}
+    for g in [*(konto.get("gehalt") or []), *[x for liste in (konto.get("je_ag") or {}).values() for x in liste]]:
+        if isinstance(g, dict) and g.get("id") and _datum(g.get("datum")) and isinstance(g.get("betrag"), (int, float)):
+            gehalt[str(g["id"])] = g
+    _bank_zuordnen(wirksam, list(gehalt.values()))
+    _arbeitgeber_festlegen(wirksam, sp)
     abrechnungen = [d for d in wirksam if d.get("doc_art") == "abrechnung"]
     bescheinigungen = [d for d in wirksam if d.get("doc_art") == "lstb"]
     ohne_monat = [d for d in abrechnungen if not monat_ok(d.get("monat"))]
 
     # Arbeitgeber: Name aus Paperless (der häufigste), Einstellungen aus dem Speicher
     namen: dict[str, dict[str, int]] = {}
+    parteien: dict[str, set[str]] = {}
     for d in wirksam:
-        if d.get("korrespondent"):
+        name = d.get("ag_name") or d.get("korrespondent") or ""
+        if name:
             namen.setdefault(d["ag"], {})
-            namen[d["ag"]][d["korrespondent"]] = namen[d["ag"]].get(d["korrespondent"], 0) + 1
+            namen[d["ag"]][name] = namen[d["ag"]].get(name, 0) + 1
+        if d.get("bank_partei"):
+            parteien.setdefault(d["ag"], set()).add(d["bank_partei"])
     keys = sorted({d["ag"] for d in wirksam})
     arbeitgeber: list[dict[str, Any]] = []
     zeilen: list[dict[str, Any]] = []
@@ -400,12 +462,16 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         e = ag_eintrag(sp, key)
         paperless_name = max(namen.get(key, {}).items(), key=lambda x: x[1])[0] if namen.get(key) else ""
         name = e["name"] or paperless_name or ("Ohne Arbeitgeber" if key == OHNE else key)
+        bank = sorted(parteien.get(key, set()))
+        bank_namen = sorted({txt(g.get("gegenpartei"), 80) for g in gehalt.values() if _partei(g) in bank})
         docs = [d for d in abrechnungen if d["ag"] == key and monat_ok(d.get("monat"))]
         lstb = [d for d in bescheinigungen if d["ag"] == key]
         info: dict[str, Any] = {
             "key": key, "name": name, "paperless_name": paperless_name, "person": e["person"], "aus": e["aus"],
             "beginn": e["beginn"], "ende": e["ende"], "zahlung": e["zahlung"], "gleich": e["gleich"],
-            "suchwort": e["suchwort"] or suchwort_vorschlag(paperless_name or name),
+            "suchwort": e["suchwort"] or ("" if ag_schluessel(paperless_name or name) in ALLGEMEIN
+                                          else suchwort_vorschlag(paperless_name or name)),
+            "bank": bank_namen,
             "suchwort_eigen": bool(e["suchwort"]), "weiter": e["weiter"], "anzahl": len(docs), "lstb": len(lstb),
             "ohne": e["ohne"], "ende_vermutet": "", "erste": "", "letzte": "",
         }
@@ -417,7 +483,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             gezaehlt, zustand = _monat_zaehlen(liste)
             monat_zeile[m] = {"gezaehlt": gezaehlt, "docs": liste, "zustand": zustand}
         # Konto
-        gutschriften = [g for g in (konto.get("je_ag") or {}).get(key) or [] if isinstance(g, dict)]
+        eigene = {str(g["id"]) for g in (konto.get("je_ag") or {}).get(key) or [] if isinstance(g, dict) and g.get("id")}
+        gutschriften = [g for gid, g in gehalt.items() if gid in eigene or _partei(g) in bank]
         k_erg = _konto_abgleichen(monat_zeile, gutschriften, e["zahlung"], e["konto_ok"]) if gutschriften \
             else {"rest": {}, "ueblich": None, "gefunden": 0, "zugeordnet": 0}
         konto_stat["gutschriften"] += k_erg["gefunden"]
@@ -438,9 +505,13 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         # Zeitraum
         doc_monate = sorted(monat_zeile)
         info["erste"], info["letzte"] = (doc_monate[0], doc_monate[-1]) if doc_monate else ("", "")
-        # Beginn: eingestellt, sonst die erste Abrechnung (Gutschriften davor zählen nicht – sonst kämen alle Jahre
-        # mit Kontoauszügen als „fehlt“; wer früher prüfen will, stellt den Beginn ein)
+        # Beginn: eingestellt, sonst die erste Abrechnung – oder die erste Gutschrift des Absenders, von dem die
+        # Abrechnungen nachweislich bezahlt wurden (Gutschriften über das Suchwort allein zählen dafür nicht)
         start = e["beginn"] or (doc_monate[0] if doc_monate else "")
+        if not e["beginn"] and bank:
+            erste_bank = min((str(g["datum"])[:7] for g in gutschriften if _partei(g) in bank), default="")
+            if erste_bank and (not start or erste_bank < start):
+                start = erste_bank
         if einst["pruefen_ab"] and start and start < f"{einst['pruefen_ab']}-01" and not e["beginn"]:
             start = f"{einst['pruefen_ab']}-01"
         ende = e["ende"]
@@ -512,6 +583,14 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             for k in ("monate", "fehlt", "kommt"):
                 g[k] += s[k]
             g["arbeitgeber"] += 1
+    verbunden = {p for ps in parteien.values() for p in ps}
+    fremd: dict[str, list[dict[str, Any]]] = {}
+    for g in konto.get("gehalt") or []:
+        if isinstance(g, dict) and g.get("datum") and _partei(g) not in verbunden and _partei(g) != OHNE:
+            fremd.setdefault(_partei(g), []).append(g)
+    fremde = sorted(({"name": txt(max(gs, key=lambda g: g["datum"]).get("gegenpartei"), 80), "anzahl": len(gs),
+                      "erste": min(g["datum"] for g in gs)[:7], "letzte": max(g["datum"] for g in gs)[:7]}
+                     for gs in fremd.values()), key=lambda x: x["letzte"], reverse=True)
     offen = _offene(arbeitgeber, zeilen, summen, ohne_monat, wirksam, heute)
     hinweise.extend(offen["hinweise"])
     jahre_alle = sorted({z["monat"][:4] for z in zeilen} | set(gesamt), reverse=True)
@@ -520,7 +599,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         "ohne_monat": [_dok_kurz(d) for d in sorted(ohne_monat, key=_reihenfolge)],
         "lstb": [_lstb_kurz(d) for d in sorted(bescheinigungen, key=lambda d: (d.get("jahr") or 0, d["id"]))],
         "hinweise": hinweise, "offen": {"fehlt": offen["fehlt"], "pruefen": offen["pruefen"]},
-        "entscheidungen": offen["entscheidungen"], "konto": konto_stat,
+        "entscheidungen": offen["entscheidungen"], "konto": konto_stat, "fremde": fremde,
+        "bank_zugeordnet": sum(1 for d in abrechnungen if d.get("bank_partei")),
         "dokumente": len(abrechnungen), "bescheinigungen": len(bescheinigungen),
     }
 
@@ -549,12 +629,12 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:
     return {k: d.get(k) for k in ("id", "titel", "datum", "url", "art", "zaehlt", "grund", "werte", "jahr",
                                    "monat", "monat_quelle", "quelle", "hand", "leer", "konto", "korrespondent",
-                                   "art_hand") if d.get(k) not in (None, "", [], {})}
+                                   "art_hand", "bank_name", "ag_hand") if d.get(k) not in (None, "", [], {})}
 
 
 def _lstb_kurz(d: dict[str, Any]) -> dict[str, Any]:
     return {k: d.get(k) for k in ("id", "titel", "datum", "url", "jahr", "jahr_quelle", "werte", "ag", "art",
-                                   "korrespondent", "leer") if d.get(k) not in (None, "", [], {})}
+                                   "korrespondent", "leer", "doc_art", "hand") if d.get(k) not in (None, "", [], {})}
 
 
 def _lstb_vergleich(jahr: int, lstb: list[dict[str, Any]], summe: dict[str, float], e: dict[str, Any], heute: date,
@@ -1040,5 +1120,6 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
                                                              for f in LSTB_FELDER},
         "bescheinigung_ohne_jahr": sum(1 for d in lstb if not d.get("jahr")),
         "arbeitgeber": len(erg.get("arbeitgeber") or []), "monate": status, "konto": erg.get("konto") or {},
+        "bank_zugeordnet": erg.get("bank_zugeordnet", 0), "absender_ohne_abrechnung": len(erg.get("fremde") or []),
         "lstb_vergleich": lstb_vergleich, "offen": erg.get("offen") or {},
     }

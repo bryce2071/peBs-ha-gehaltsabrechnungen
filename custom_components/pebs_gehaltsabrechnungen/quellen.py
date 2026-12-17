@@ -177,6 +177,38 @@ async def _dienst(hass: HomeAssistant, domain: str, dienst: str, daten: dict[str
     return antwort if isinstance(antwort, dict) else {}
 
 
+_GEHALT_KATEGORIE = re.compile(r"lohn|gehalt|bez(?:ü|ue)ge|besoldung|verdienst", re.IGNORECASE)
+_NICHT_GEHALT = re.compile(r"kinder|rente|pension|arbeitslos|kranken|eltern", re.IGNORECASE)
+
+
+def _gutschrift(b: Any) -> dict[str, Any] | None:
+    if isinstance(b, dict) and b.get("id") and b.get("datum") and isinstance(b.get("betrag"), (int, float)):
+        return {"id": str(b["id"]), "datum": str(b["datum"])[:10], "betrag": float(b["betrag"]),
+                "gegenpartei": str(b.get("gegenpartei") or "")[:80], "zweck": str(b.get("zweck") or "")[:120]}
+    return None
+
+
+async def gehalt_gutschriften(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Alle Gehaltseingänge aus peBs Kontoauszüge: Gutschriften der Kategorien mit Lohn/Gehalt im Namen (Finanzguru:
+    „Einnahmen/Lohn / Gehalt“) – über alle Jahre."""
+    namen = (await _dienst(hass, KONTO_DOMAIN, "daten", {"teile": ["kategorien_namen"]}) or {}).get(
+        "kategorien_namen") or []
+    kategorien = [str(n) for n in namen if _GEHALT_KATEGORIE.search(str(n)) and not _NICHT_GEHALT.search(str(n))]
+    aus: dict[str, dict[str, Any]] = {}
+    for kategorie in kategorien:
+        for seite in range(1, KONTO_SEITEN_MAX + 1):
+            r = await _dienst(hass, KONTO_DOMAIN, KONTO_DIENST, {
+                "kategorie": kategorie, "richtung": "ein", "auswertung": True, "pro_seite": KONTO_SEITE,
+                "seite": seite}) or {}
+            for b in r.get("buchungen") or []:
+                g = _gutschrift(b)
+                if g:
+                    aus[g["id"]] = g
+            if seite >= int(r.get("seiten") or 1):
+                break
+    return sorted(aus.values(), key=lambda g: g["datum"])
+
+
 async def konto_gutschriften(hass: HomeAssistant, suche: dict[str, str], von: str) -> dict[str, Any]:
     """Gutschriften je Arbeitgeber (suche: Kennung → Suchwort) seit „von“ (JJJJ-MM-TT)."""
     if not hass.services.has_service(KONTO_DOMAIN, KONTO_DIENST):
@@ -192,11 +224,10 @@ async def konto_gutschriften(hass: HomeAssistant, suche: dict[str, str], von: st
                 "suche": wort, "richtung": "ein", "von": von, "auswertung": True, "pro_seite": KONTO_SEITE,
                 "seite": seite}) or {}
             for b in r.get("buchungen") or []:
-                if isinstance(b, dict) and b.get("id") and b.get("datum") and isinstance(b.get("betrag"), (int, float)):
-                    liste[str(b["id"])] = {"id": str(b["id"]), "datum": str(b["datum"])[:10], "betrag": float(b["betrag"]),
-                                           "gegenpartei": str(b.get("gegenpartei") or "")[:80],
-                                           "zweck": str(b.get("zweck") or "")[:120]}
+                g = _gutschrift(b)
+                if g:
+                    liste[g["id"]] = g
             if seite >= int(r.get("seiten") or 1):
                 break
         je_ag[key] = sorted(liste.values(), key=lambda b: b["datum"])
-    return {"da": True, "je_ag": je_ag}
+    return {"da": True, "je_ag": je_ag, "gehalt": await gehalt_gutschriften(hass)}

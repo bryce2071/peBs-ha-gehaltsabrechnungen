@@ -31,6 +31,16 @@ _BETRAG = re.compile(
 _EURO_CENT_ENDE = re.compile(r"(?<![\d.,])(?P<ganz>\d{1,3}(?:\.\d{3})+|\d{1,7})[ \t]+(?P<ct>\d{2})\s*$")
 
 
+# Texterkennung: „9.999.99 EUR“, „9,999,99 EUR“, „999.99 EUR“ → richtig geschrieben (gleiche Länge, Spalten bleiben)
+_OCR_TAUSEND = re.compile(r"(?<![\d.,])(\d{1,3})[.,](\d{3})[.,](\d{2})(?=\s*(?:EUR|€))")
+_OCR_PUNKT = re.compile(r"(?<![\d.,])(\d{1,3})\.(\d{2})(?=\s*(?:EUR|€))")
+
+
+def _glaetten(zeile: str) -> str:
+    zeile = _OCR_TAUSEND.sub(lambda m: f"{m.group(1)}.{m.group(2)},{m.group(3)}", zeile)
+    return _OCR_PUNKT.sub(lambda m: f"{m.group(1)},{m.group(2)}", zeile)
+
+
 def _wert(m: re.Match[str]) -> float:
     zahl = float(m.group("ganz").replace(".", "") + "." + m.group("ct"))
     return -zahl if (m.groupdict().get("vz") or m.groupdict().get("nach")) else zahl
@@ -65,15 +75,17 @@ def zahl_lesen(text: Any) -> float | None:
 
 _U = r"(?:ü|ue)"
 _A = r"(?:ä|ae)"
+_BR = r"b[rn]?[uvi]?[t1l]{1,2}[uw]?[o0aiw]"  # Brutto, auch „Bnito“, „Bntwo“, „Brutia“ (Texterkennung)
 # Je Feld: Muster der Bezeichnung (Groß-/Kleinschreibung egal). „^“ = Anfang der Zeile.
 _MUSTER_TEXT: dict[str, str] = {
     "brutto": (
-        r"gesamt[\s-]*brutto|brutto[\s-]*gesamt|gesamt[\s-]*bez" + _U + r"ge|brutto[\s-]*verdienst|"
+        r"gesamt[\s-]*brutto|gesam[ti1l]{0,2}[\s-]*" + _BR + r"|brutto[\s-]*gesamt|gesamt[\s-]*bez" + _U + r"ge|"
+        r"brutto[\s-]*verdienst|"
         r"brutto[\s-]*bez" + _U + r"ge|brutto[\s-]*entgelt|summe[\s-]*(?:der[\s-]*)?brutto|gesamtverdienst|"
-        r"^\s*brutto(?:lohn|gehalt)?\b"
+        r"^\s*brutto(?:lohn|gehalt)?\b(?![\s-]*[a-zäöü])"
     ),
     "steuer_brutto": (
-        r"steuer[\s-]*brutto|steuerpfl(?:ichtiges|\.)?[\s-]*brutto|\blst\.?[\s-]*brutto|lohnsteuer[\s-]*brutto|"
+        r"st[eo][uv]er[\s-]*" + _BR + r"|steuerpfl(?:ichtiges|\.)?[\s-]*brutto|\blst\.?[\s-]*brutto|lohnsteuer[\s-]*brutto|"
         r"\bst\.?[\s-]brutto|steuerbrutto"
     ),
     "lohnsteuer": (
@@ -106,16 +118,28 @@ _MUSTER_TEXT: dict[str, str] = {
         r"arbeitgeber))"
     ),
     "netto": (
-        r"netto[\s-]*(?:verdienst|bez" + _U + r"ge|entgelt|lohn|gehalt|betrag)|gesamt[\s-]*netto|netto[\s-]*gesamt|"
-        r"^\s*netto\b(?![\s-]*(?:abz|be\b|jahr|auszahl|" + _U + r"berw))"
+        r"(?<!brutto-)(?<!brutto )(?<!brutto/)netto[\s-]*(?:verdienst|bez" + _U + r"ge(?![\s/-]*netto)|entge[il1|]t|lohn|"
+        r"gehalt|betrag)|gesamt[\s-]*netto|"
+        r"netto[\s-]*gesamt|"
+        r"^\s*netto\b(?![\s-]*[a-zäöü])"
     ),
     "auszahlung": (
-        r"auszahlungsbetrag|auszahlbetrag|auszahlung\b(?![\s-]*(?:sdatum|stermin|datum|am\b|erfolgt|an\b|auf\b))|"
+        r"auszahlung\w{0,3}be\w{0,3}ag|auszahlbetrag|auszahlung\b(?![\s-]*(?:sdatum|stermin|datum|am\b|erfolgt|an\b|"
+        r"auf\b))|"
         + _U + r"berweisung(?:sbetrag)?\b(?![\s-]*(?:sdatum|datum|auf\b|an\b|erfolgt))|\bzahlbetrag\b|"
         r"netto[\s-]*auszahlung|auszuzahlen(?:der)?(?:\s+betrag)?"
     ),
 }
 _MUSTER = {f: re.compile(m, re.IGNORECASE) for f, m in _MUSTER_TEXT.items()}
+_NEUTRAL = re.compile(
+    r"\b[kprsa]v[\s-]*" + _BR + r"|\bsv[\s-]*rechtl\w*\.?[\s-]*abz\w*|st[eo][uv]er[\s-]*rechtl\w*\.?[\s-]*abz\w*|"
+    r"\bvwl[\s-]*gesamt|summe\s+netto\s*be[\s/-]*abz\w*|netto[\s-]*bez\w*\s*/\s*netto[\s-]*abz\w*|"
+    r"\bsv[\s-]*abz\w*|gesetzl\w*\.?\s+abz\w*", re.IGNORECASE)
+# Zwischen Bezeichnung und Betrag darf nur Füllwerk stehen (höchstens ein Wort bis drei Buchstaben, z. B. „rk“)
+_FUELL = re.compile(r"^[\s.:=_€|*()/-]*(?:(?:[A-Za-zÄÖÜäöü]{1,3}|EUR)\.?[\s.:=_€|*()/-]*)?$")
+_JAHRESWERTE = re.compile(r"jahreswerte|kumulierte\s+werte|jahressummen", re.IGNORECASE)
+_NEUE_ABRECHNUNG = re.compile(r"abrechnung\s+der|brutto[\s-]*netto[\s-]*bez|(?:gehalts|lohn)\w*abrechnung\s",
+                              re.IGNORECASE)
 # Davor darf nicht stehen (Zuschuss des Arbeitgebers, Arbeitgeberanteil, pauschale Steuer, Jahreswerte in einer Zeile)
 # (höchstens zwei Zeichen Abstand – weiter weg ist es eine andere Spalte)
 _DAVOR_NICHT = re.compile(r"(?:zuschu(?:ss|ß)|arbeitgeber|\bag[\s-]*anteil|\bag\b|pausch\w*|privat\w*)[\s.-]{0,2}"
@@ -135,6 +159,8 @@ def _bezeichnungen(zeile: str) -> list[tuple[str, int, int]]:
                 continue
             anfang = m.start() + (len(m.group(0)) - len(m.group(0).lstrip()))
             treffer.append((feld, anfang, m.end()))
+    for m in _NEUTRAL.finditer(zeile):
+        treffer.append(("", m.start(), m.end()))
     treffer.sort(key=lambda t: (t[1], -(t[2] - t[1])))
     aus: list[tuple[str, int, int]] = []
     ende = -1
@@ -146,7 +172,7 @@ def _bezeichnungen(zeile: str) -> list[tuple[str, int, int]]:
 
 
 def _zeilen(text: str) -> list[str]:
-    return [z.expandtabs(8).rstrip() for z in str(text or "").replace("\r", "").split("\n")]
+    return [_glaetten(z.expandtabs(8).rstrip()) for z in str(text or "").replace("\r", "").split("\n")]
 
 
 # ---------------------------------------------------------------- Monat
@@ -248,23 +274,24 @@ def art_finden(text: str, titel: str = "") -> str:
 # ---------------------------------------------------------------- Gehaltsabrechnung
 
 def _zeile_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float]]:
-    """Weg 1: Bezeichnung und Betrag in derselben Zeile – erster Treffer von oben. Stehen nach der Bezeichnung zwei
+    """Weg 1: Bezeichnung und Betrag in derselben Zeile – erster Treffer von oben. Dazwischen nur Füllwerk (Punkte,
+    Doppelpunkt, ein kurzes Wort wie „rk“), sonst gehört der Betrag zu etwas anderem. Stehen nach der Bezeichnung zwei
     Beträge und gibt es darüber eine Spalte „Jahr“/„kumuliert“, ist der letzte der Jahreswert."""
     werte: dict[str, float] = {}
     jahr: dict[str, float] = {}
     for i, zeile in enumerate(zeilen):
         treffer = _bezeichnungen(zeile)
-        if not treffer:
+        if not any(t[0] for t in treffer):
             continue
         bt = betraege(zeile)
         if not bt:
             continue
         for nr, (feld, _anfang, ende) in enumerate(treffer):
-            if feld in werte:
+            if not feld or feld in werte:
                 continue
             naechste = treffer[nr + 1][1] if nr + 1 < len(treffer) else len(zeile) + 1
             danach = [b for b in bt if b[0] >= ende and b[0] < naechste]
-            if not danach:
+            if not danach or not _FUELL.match(zeile[ende:danach[0][0]]):
                 continue
             if _JAHR_ZEILE.match(zeile) or _JAHR_WORT.search(zeile[:max(0, treffer[0][1])]):
                 jahr.setdefault(feld, danach[-1][2])
@@ -276,7 +303,8 @@ def _zeile_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float]]
 
 
 def _zuordnen(koepfe: list[tuple[str, int, int]], bt: list[tuple[int, int, float]]) -> dict[str, float]:
-    """Beträge den Spalten zuordnen: kleinster Abstand der Mitten, jede Spalte und jeder Betrag nur einmal."""
+    """Beträge den Spalten nach ihrer Stelle zuordnen: kleinster Abstand der Mitten, jede Spalte und jeder Betrag nur
+    einmal (für Text mit erhaltenen Spalten)."""
     paare = []
     for k_nr, (_f, a, e) in enumerate(koepfe):
         km = (a + e) / 2
@@ -295,43 +323,78 @@ def _zuordnen(koepfe: list[tuple[str, int, int]], bt: list[tuple[int, int, float
         if k_nr in k_frei and b_nr in b_frei:
             k_frei.discard(k_nr)
             b_frei.discard(b_nr)
-            aus.setdefault(koepfe[k_nr][0], bt[b_nr][2])
+            if koepfe[k_nr][0]:
+                aus.setdefault(koepfe[k_nr][0], bt[b_nr][2])
     return aus
 
 
+def _spaltig(*zeilen: str) -> bool:
+    """Text mit erhaltenen Spalten (mehrere Leerzeichen zwischen den Einträgen)?"""
+    return all(re.search(r"\S {2,}\S", z) for z in zeilen)
+
+
+def _wertzeile(koepfe: list[tuple[str, int, int]], kopf: str, z: str) -> dict[str, float]:
+    """Beträge einer Wertezeile den Spalten der Kopfzeile zuordnen: eine Spalte → der erste Betrag; gleich viele
+    Beträge wie Spalten → der Reihe nach; sonst nur bei erhaltenen Spalten nach der Stelle."""
+    bt = betraege(z)
+    if len(koepfe) == 1:
+        return {koepfe[0][0]: bt[0][2]} if koepfe[0][0] else {}
+    if len(bt) == len(koepfe):
+        return {k[0]: b[2] for k, b in zip(koepfe, bt, strict=True) if k[0]}
+    if _spaltig(kopf, z):
+        return _zuordnen(koepfe, bt)
+    return {}
+
+
 def _spalten_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float]]:
-    """Weg 2: Kopfzeile mit Bezeichnungen, Beträge in den Zeilen darunter."""
+    """Weg 2: Kopfzeile mit Bezeichnungen (ohne Beträge – höchstens einer ganz rechts aus einer Nachbarspalte), die
+    Beträge in der nächsten Zeile darunter. Eine folgende Zeile mit „Jahr“/„kumuliert“ und alles im Abschnitt
+    „Jahreswerte“ sind Jahreswerte; Zeilen mit „Σ“ zählen nicht."""
     werte: dict[str, float] = {}
     jahr: dict[str, float] = {}
+    jahr_bereich = False
     for i, zeile in enumerate(zeilen):
+        if _NEUE_ABRECHNUNG.search(zeile):
+            jahr_bereich = False  # neue Seite bzw. zweite Textebene derselben Abrechnung
+            continue  # die Überschrift selbst ist keine Kopfzeile
+        if _JAHRESWERTE.search(zeile):
+            jahr_bereich = True
         koepfe = _bezeichnungen(zeile)
-        if not koepfe or betraege(zeile):
+        if not any(k[0] for k in koepfe):
             continue
-        monat_da = False
+        bt = betraege(zeile)
+        if bt and (len(bt) > 1 or bt[0][0] < koepfe[-1][2] or len(koepfe) < 2):
+            continue  # keine Kopfzeile (ein Betrag rechts daneben nur bei mehreren Spalten – sonst Weg 1)
+        if len({k[0] for k in koepfe}) == 1:
+            koepfe = koepfe[:1]  # dieselbe Bezeichnung doppelt (doppelte Textebene) → eine Spalte
+        monat_gelesen = False
         for j in range(i + 1, min(i + 5, len(zeilen))):
             z = zeilen[j]
             if not z.strip():
                 continue
-            if len(_bezeichnungen(z)) >= 2 and not betraege(z):
-                break  # nächste Kopfzeile
+            if _NEUE_ABRECHNUNG.search(z):
+                break  # dort beginnt die nächste Seite bzw. Textebene
             b = betraege(z)
+            vor = z[:b[0][0]] if b else z
+            if any(k for k in _bezeichnungen(vor)):
+                break  # nächste Kopfzeile oder Text mit eigener Bezeichnung
             if not b:
-                if monat_da:
+                if monat_gelesen:
                     break
+                continue  # z. B. Überschrift „Steuer / Sozialversicherung“ ohne Betrag
+            if vor.lstrip().startswith("Σ"):
                 continue
-            if len(koepfe) == 1 and (len(b) != 1 or z.strip() != z[b[0][0]:b[0][1]].strip()):
-                break  # eine Bezeichnung allein: nur, wenn darunter genau der Betrag steht
-            vor_erstem = z[:b[0][0]]
-            ist_jahr = bool(_JAHR_ZEILE.match(z) or _JAHR_WORT.search(vor_erstem))
-            zuordnung = _zuordnen(koepfe, b)
-            ziel = jahr if ist_jahr else werte
-            for feld, wert in zuordnung.items():
-                if ist_jahr or not monat_da:
-                    ziel.setdefault(feld, wert)
-            if not ist_jahr:
-                if monat_da:
-                    break
-                monat_da = True
+            ausdruecklich = bool(_JAHR_ZEILE.match(z) or _JAHR_WORT.search(vor))
+            ist_jahr = jahr_bereich or ausdruecklich
+            if monat_gelesen and not ist_jahr:
+                break
+            for feld, wert in _wertzeile(koepfe, zeile, z).items():
+                # Netto und Auszahlung stehen auch unter „Jahreswerte“ für den Monat (nur „Jahr“-Zeilen sind Jahreswerte)
+                ziel = jahr if ist_jahr and (ausdruecklich or feld not in ("netto", "auszahlung")) else werte
+                ziel.setdefault(feld, wert)
+            if ist_jahr:
+                break
+            monat_gelesen = True
     return werte, jahr
 
 

@@ -13,8 +13,11 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Auslesen** aus dem Text in Paperless – ohne Claude, auch für den ganzen Altbestand: Gesamt-Brutto, Steuer-Brutto,
   Lohnsteuer, Solidaritätszuschlag, Kirchensteuer, Kranken-, Renten-, Arbeitslosen- und Pflegeversicherung, Netto,
   Auszahlung, dazu der Abrechnungsmonat und – wenn gedruckt – die Jahreswerte. Zwei Wege: Bezeichnung und Betrag in
-  einer Zeile oder eine Kopfzeile mit den Beträgen darunter (Spalten). Falsch Gelesenes lässt sich je Dokument
-  korrigieren (✎).
+  einer Zeile oder eine Kopfzeile mit den Beträgen darunter (Spalten – nach der Stelle oder, wie beim Formular
+  „Abrechnung der Brutto-Netto-Bezüge“, der Reihe nach). Typische Lesefehler gescannter Abrechnungen werden toleriert
+  („Stever-Brutto“, „Nettoentgeit“, „9.999.99 EUR“). Falsch Gelesenes lässt sich je Dokument korrigieren (✎).
+- **Arbeitgeber:** der Korrespondent in Paperless. Heißt er nur allgemein („Arbeitgeber“, „Lohnabrechnung“ …), benennt
+  ihn der Absender der Gutschrift, die genau zur Auszahlung passt.
 
 ## Was die Karte zeigt
 
@@ -25,7 +28,8 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Antippen** einer Zeile: alle Beträge jedes Dokuments, woher der Monat stammt, Link nach Paperless,
   **Korrigieren** (Monat, Art, Beträge, Arbeitgeber) und **Wie gelesen** (Korrektur zurücknehmen).
 - **Lohnsteuerbescheinigung:** Zeile für Zeile gegen die Summe der Abrechnungen (3 ↔ Steuer-Brutto, 4–7 ↔ Lohnsteuer,
-  Soli, Kirchensteuer, 23a/25/26/27 ↔ Arbeitnehmeranteile). Bis 1 € gilt als gleich.
+  Soli, Kirchensteuer, 23a/25/26/27 ↔ Arbeitnehmeranteile). Bis 1 € gilt als gleich. Lässt sich ein Scan nicht lesen,
+  trägt man die Werte mit „Werte eintragen“ ein.
 - **Hinweise** oben: fehlende Abrechnungen und Punkte zu prüfen – mit Sprung in den peBs Assistenten.
 - **Zahnrad:** nur Administratoren, Kontoabgleich, „fehlende Monate melden ab“, weitere Dokumenttypen; je Arbeitgeber
   Name, Person, Beginn, Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Ausblenden.
@@ -39,7 +43,10 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Mehrere Abrechnungen im Monat:** Eine **Korrektur** ersetzt den Monat (die neueste gilt), eine **Sonderzahlung**
   zählt dazu, **doppelt** Abgelegtes (gleiche Beträge) zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur
   Entscheidung in den Assistenten; bis dahin zählt die neuere.
-- **Konto** (peBs Kontoauszüge): Gutschriften mit dem Suchwort des Arbeitgebers. Passt die Auszahlung (sonst das
+- **Konto** (peBs Kontoauszüge): alle Gehaltseingänge (Kategorie „Lohn / Gehalt“) und die Gutschriften mit dem
+  Suchwort des Arbeitgebers. Ist der Absender über eine passende Auszahlung bekannt, wird jeder Monat ab seiner ersten
+  Gutschrift erwartet. Gehaltseingänge, zu denen keine Abrechnung passt, stehen als Hinweis oben („Gehaltseingänge
+  ohne Abrechnung in Paperless“). Passt die Auszahlung (sonst das
   Netto) genau → ✓; sonst „weicht ab“. Eine Gutschrift in einem Monat ohne Abrechnung steht beim fehlenden Monat. Vor
   der ersten gefundenen Gutschrift wird nicht verglichen.
 - **Jahreswerte** auf den Abrechnungen werden mit der Summe der Monate verglichen, wenn alle Monate ab Januar da sind.

@@ -246,6 +246,7 @@ class Kern:
             "arbeitgeber": e.get("arbeitgeber") or [], "zeilen": e.get("zeilen") or [], "summen": e.get("summen") or {},
             "gesamt": e.get("gesamt") or {}, "jahre": e.get("jahre") or [], "ohne_monat": e.get("ohne_monat") or [],
             "lstb": e.get("lstb") or [], "hinweise": e.get("hinweise") or [], "offen": e.get("offen") or {},
+            "fremde": e.get("fremde") or [], "bank_zugeordnet": e.get("bank_zugeordnet", 0),
             "felder": [{"key": f, "name": FELD_NAMEN[f]} for f in FELDER], "arten": ART_NAMEN, "lstb_namen": LSTB_NAMEN,
             "assistent": self.hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"),
         }

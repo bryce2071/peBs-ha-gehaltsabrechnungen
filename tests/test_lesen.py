@@ -113,3 +113,19 @@ def test_maskiert_ohne_zahlen_und_namen():
     assert "Mustermann" not in text and "Musterfirma" not in text and "DE12" not in text
     assert not any(c in text for c in "12345678")
     assert "Lohnsteuer" in text and "Gesamt-Brutto" in text and "9.999,99" in text
+
+
+def test_formular_scan_mit_lesefehlern():
+    r = lesen.abrechnung_lesen(b.FORMULAR_SCAN, "Lohnabrechnung", "2026-01-28", HEUTE)
+    w = r["werte"]
+    assert r["monat"] == "2026-01" and r["monat_quelle"] == "text" and r["art"] == "regulaer"
+    assert w["brutto"] == 4040.0 and w["steuer_brutto"] == 4000.0
+    assert (w["lohnsteuer"], w["kirchensteuer"], w["soli"]) == (512.25, 40.98, 0.0)
+    assert (w["kv"], w["pv"], w["rv"], w["av"]) == (345.42, 72.72, 375.72, 52.52)
+    assert w["netto"] == 2640.39 and w["auszahlung"] == 2595.39
+    assert r["jahr"]["brutto"] == 4040.0 and r["jahr"]["lohnsteuer"] == 512.25 and r["jahr"]["soli"] == 0.0
+
+
+def test_lesefehler_bei_betraegen():
+    assert [b[2] for b in lesen.betraege(lesen._glaetten("9.999.99 EUR 1,234,56 EUR 999.99 EUR 9.999 EUR"))] == [
+        9999.99, 1234.56, 999.99]

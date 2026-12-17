@@ -268,3 +268,31 @@ def test_konto_erst_ab_der_ersten_gutschrift():
     assert erg["arbeitgeber"][0]["konto_ab"] == "2026-06" and erg["arbeitgeber"][0]["konto_gefunden"] == 6
     ohne = logik.auswerten(docs, sp_leer(), {"da": True, "je_ag": {}}, HEUTE)
     assert all(z["konto"] is None for z in ohne["zeilen"]) and ohne["arbeitgeber"][0]["konto_gefunden"] == 0
+
+
+def test_arbeitgeber_aus_der_gutschrift():
+    """Korrespondent „Arbeitgeber“ sagt nichts – der Absender der passenden Gutschrift benennt die Firma."""
+    docs = [abrechnung(m, f"2026-{m:02d}", ag="Arbeitgeber", netto=2700.0 + m) for m in (3, 4, 6)]
+    docs.append(abrechnung(9, "2026-07", ag="Arbeitgeber"))  # Auszahlung nicht gelesen bzw. ohne Gutschrift
+    docs[-1]["werte"].pop("auszahlung")
+    docs[-1]["werte"].pop("netto")
+    gehalt = [gutschrift(f"a{m}", f"2026-{m:02d}-27", 2700.0 + m, "ACME WERKE GMBH") for m in range(1, 12)]
+    gehalt += [gutschrift(f"b{m}", f"2026-{m:02d}-15", 900.0, "Beispiel Ausbildung GmbH") for m in range(8, 12)]
+    erg = logik.auswerten(docs, sp_leer(), {"da": True, "gehalt": gehalt, "je_ag": {}}, HEUTE)
+    assert [a["key"] for a in erg["arbeitgeber"]] == ["acme-werke"]
+    a = erg["arbeitgeber"][0]
+    assert a["name"] == "ACME WERKE GMBH" and a["bank"] == ["ACME WERKE GMBH"] and a["suchwort"] == "WERKE"
+    # Beginn mit der ersten Gutschrift dieses Absenders: Januar und Februar fehlen, ebenso Mai, August bis November
+    status = {z["monat"]: z["status"] for z in erg["zeilen"]}
+    assert status["2026-01"] == "fehlt" and status["2026-05"] == "fehlt" and status["2026-07"] == "da"
+    assert zeile(erg, "2026-03", "acme-werke")["konto"]["status"] == "ok"
+    assert zeile(erg, "2026-05", "acme-werke")["konto"]["status"] == "gutschrift"
+    assert erg["fremde"] == [{"name": "Beispiel Ausbildung GmbH", "anzahl": 4, "erste": "2026-08", "letzte": "2026-11"}]
+    assert erg["bank_zugeordnet"] == 3
+
+
+def test_allgemeiner_korrespondent_ohne_gutschrift_bleibt():
+    docs = [abrechnung(1, "2026-01", ag="Arbeitgeber")]
+    erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
+    a = erg["arbeitgeber"][0]
+    assert a["key"] == "arbeitgeber" and a["suchwort"] == "" and a["bank"] == []

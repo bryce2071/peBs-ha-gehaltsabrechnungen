@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.0.1";
+  const VERSION = "1.1.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -185,6 +185,8 @@
     .pebs-hilfe-text ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px; }
     .pebs-hilfe-text p { margin:6px 0 0; } .pebs-hilfe-text b { font-weight:600; }
     .aus { opacity:.55; }
+    details.fremde > summary { cursor:pointer; }
+    details.fremde ul { margin:4px 0 0; padding-left:18px; }
   `;
 
   // ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
@@ -2294,6 +2296,13 @@
         if (this._agAus(h.ag)) continue;
         aus.push(`<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><div>${esc(h.text)}${h.monat ? ` <button class="k mini" data-aktion="zeige|${esc(h.monat)}">Ansehen</button>` : ""}</div></div>`);
       }
+      const fremde = d.fremde || [];
+      if (fremde.length) {
+        aus.push(`<div class="hinweis"><ha-icon icon="mdi:bank-transfer-in"></ha-icon><div><details class="fremde"><summary><span class="t">Gehaltseingänge ohne Abrechnung in Paperless: ${fremde.length} ${fremde.length === 1 ? "Absender" : "Absender"}</span></summary>
+          <div class="klein">Gutschriften der Kategorie Lohn/Gehalt im Konto, zu denen keine Abrechnung passt – etwa ein weiteres Gehalt im Haushalt oder ein Arbeitgeber, dessen Abrechnungen noch nicht in Paperless sind:</div>
+          <ul class="klein">${fremde.map((f) => `<li><b>${esc(f.name)}</b> – ${f.anzahl} Gutschrift${f.anzahl === 1 ? "" : "en"}, ${f.erste === f.letzte ? esc(monatL(f.erste)) : `${esc(monatL(f.erste))} bis ${esc(monatL(f.letzte))}`}</li>`).join("")}</ul>
+          ${this._assistentDa() ? `<div class="knoepfe"><button class="k" data-aktion="hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Abrechnungen hochladen</button></div>` : ""}</details></div></div>`);
+      }
       const st = d.stand || {};
       for (const f of st.fehler || []) aus.push(`<div class="hinweis fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(f)}</div></div>`);
       if ((d.paperless || {}).offen) aus.push(`<div class="hinweis"><ha-icon icon="mdi:progress-clock"></ha-icon><div>Noch ${d.paperless.offen} Dokumente zu lesen – geht gleich weiter.</div></div>`);
@@ -2341,7 +2350,7 @@
       const w = s.werte || {};
       const summe = zeilen.length ? `<div class="zeile summe"><span>Σ</span><span></span><span class="z">${eur(ok(w.brutto) ? w.brutto : w.steuer_brutto, 0)}</span><span class="z c-s">${eur(w.steuern, 0)}</span><span class="z c-v">${eur(w.sozial, 0)}</span><span class="z c-n">${eur(w.netto, 0)}</span><span class="z">${eur(w.auszahlung, 0)}</span><span></span></div>` : "";
       return `<div class="ag ${a.aus ? "aus" : ""}">
-        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}<span class="u">${esc(zeitraum)}</span></div>
+        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}</div>
         ${this._kontoNotiz(a)}
         <div class="tabelle">${kopfzeile}${zeilen.map((z) => this._zeileHtml(z)).join("")}${summe}</div>
         ${this._lstbHtml(a, s.lstb)}
@@ -2476,14 +2485,30 @@
       const knoepfe = [];
       if ((lv.vergleich || []).length && lv.status !== "abweichung") knoepfe.push(`<button class="k mini" data-aktion="auf|${esc(key)}">${auf ? "Zuklappen" : "Zahlen zeigen"}</button>`);
       if (urlOk(lv.url)) knoepfe.push(`<button class="k mini" data-aktion="paperlessUrl|${esc(lv.id)}"><ha-icon icon="mdi:open-in-new"></ha-icon>In Paperless</button>`);
+      if (lv.id && ["leer", "abweichung", "gesehen", "passt", "nur_bescheinigung"].includes(lv.status)) knoepfe.push(`<button class="k mini" data-aktion="korrigieren|${esc(lv.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon>${lv.status === "leer" ? "Werte eintragen" : "Korrigieren"}</button>`);
+      const lstbDok = (this._d.lstb || []).find((x) => String(x.id) === String(lv.id));
+      const lstbForm = lstbDok && this._form?.art === "korrektur" && String(this._form.id) === String(lv.id) ? this._lstbFormHtml(lstbDok) : "";
       if (lv.status === "fehlt" && this._assistentDa()) knoepfe.push(`<button class="k mini haupt" data-aktion="hochladen|lstb|${esc(a.key)}"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Hochladen</button>`);
       return `<div class="lstb"><div class="kz"><ha-icon icon="${icon}" style="color:${farbe};--mdc-icon-size:18px"></ha-icon><span>${esc(text)}</span>${knoepfe.join("")}</div>
-        ${tabelle}
+        ${tabelle}${lstbForm}
         ${(lv.vergleich || []).length ? this._hilfe(`lstb-${a.key}`, "Was wird verglichen?", [
           "Die Summe aller Abrechnungen des Jahres mit dem Ausdruck der elektronischen Lohnsteuerbescheinigung: Zeile 3 (Bruttoarbeitslohn) mit dem Steuer-Brutto, 4–7 mit Lohnsteuer, Soli und Kirchensteuer, 23a, 25, 26 und 27 mit den Arbeitnehmeranteilen zur Renten-, Kranken-, Pflege- und Arbeitslosenversicherung.",
           "Bis 1 € Unterschied gilt als gleich (Rundung). Weicht etwas ab, fehlt meist eine Abrechnung, eine Korrektur ist nicht da oder ein Betrag wurde falsch gelesen – „Korrigieren“ in der Zeile des Monats.",
           "Für die Steuererklärung (Anlage N) zählen die Werte der Lohnsteuerbescheinigung – ELSTER kann sie auch selbst abrufen.",
         ]) : ""}
+      </div>`;
+    }
+
+    _lstbFormHtml(d) {
+      const w = this._form.werte;
+      const namen = this._d.lstb_namen || {};
+      return `<div class="form"><h4><ha-icon icon="mdi:pencil-outline"></ha-icon>Lohnsteuerbescheinigung – Werte</h4>
+        <div class="feld"><label><span>Jahr</span><input data-f="jahr" value="${esc(w.jahr)}" inputmode="numeric" placeholder="2025"></label></div>
+        <div class="feld">${Object.keys(namen).map((f) => `<label><span>${esc(namen[f])}</span><input data-f="w_${f}" value="${esc(w[`w_${f}`])}" inputmode="decimal" placeholder="–"></label>`).join("")}</div>
+        <div class="klein">Die Beträge wie auf dem Ausdruck der elektronischen Lohnsteuerbescheinigung, z. B. 45.678,90 (Zeile 6 und 7 zusammen bei der Kirchensteuer).</div>
+        <div class="knoepfe"><button class="k haupt" data-aktion="korrekturSpeichern|${d.id}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
+          ${(d.hand || []).length ? `<button class="k" data-aktion="korrekturZurueck|${d.id}"><ha-icon icon="mdi:restore"></ha-icon>Wie gelesen</button>` : ""}
+          <button class="k" data-aktion="formWeg"><ha-icon icon="mdi:close"></ha-icon>Abbrechen</button></div>
       </div>`;
     }
 
@@ -2571,6 +2596,7 @@
         "<b>Hochladen</b> immer über den peBs Assistenten (Knopf oben oder in der Zeile) – nach der Texterkennung legt er die Abrechnung in Paperless ab, und sie zählt hier mit. Was direkt in Paperless landet, zählt genauso.",
         "<b>Vollständig?</b> Je Arbeitgeber wird jeder Monat vom Beginn bis heute erwartet. Fehlend heißt: keine Abrechnung, 20 Tage nach Monatsende. Fehlende Monate stehen auch im Assistenten unter „Zu entscheiden“ – dort hochladen oder „gibt es nicht“ (z. B. Elternzeit).",
         "<b>Mehrere im Monat:</b> Eine Korrektur ersetzt den Monat, eine Sonderzahlung zählt dazu, doppelt Abgelegtes zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur Entscheidung in den Assistenten.",
+        "<b>Arbeitgeber:</b> der Korrespondent in Paperless – heißt er nur allgemein (z. B. „Arbeitgeber“), benennt ihn der Absender der passenden Gehaltsgutschrift im Konto. Von dessen erster Gutschrift an wird jeder Monat erwartet. Gehaltseingänge ohne passende Abrechnung stehen oben unter „Gehaltseingänge ohne Abrechnung“.",
         "<b>Konto:</b> Die Auszahlung (sonst das Netto) wird mit den Gutschriften in peBs Kontoauszüge verglichen – <ha-icon icon=\"mdi:bank-check\" style=\"--mdc-icon-size:15px;color:var(--success-color,#43a047)\"></ha-icon> passt, <ha-icon icon=\"mdi:bank-remove\" style=\"--mdc-icon-size:15px;color:#f47230\"></ha-icon> weicht ab, <ha-icon icon=\"mdi:bank-transfer-in\" style=\"--mdc-icon-size:15px;color:var(--error-color,#db4437)\"></ha-icon> Gutschrift ohne Abrechnung.",
         "<b>Jahressummen</b> oben je Jahr (Kopieren für die Steuererklärung) und unter jedem Arbeitgeber (Σ). Mit der Lohnsteuerbescheinigung wird die Summe Zeile für Zeile verglichen; stehen auf den Abrechnungen Jahreswerte, werden auch die geprüft.",
         "<b>Antippen</b> einer Zeile zeigt alle Beträge, die Quelle des Monats und den Link nach Paperless. <b>Korrigieren</b> überschreibt falsch Gelesenes (✎) – „Wie gelesen“ nimmt das zurück.",
@@ -2680,14 +2706,14 @@
     }
 
     _alleDokumente() {
-      return [...(this._d.zeilen || []).flatMap((z) => z.dokumente || []), ...(this._d.ohne_monat || [])];
+      return [...(this._d.zeilen || []).flatMap((z) => z.dokumente || []), ...(this._d.ohne_monat || []), ...(this._d.lstb || [])];
     }
 
     _a_korrigieren(id) {
       const d = this._alleDokumente().find((x) => String(x.id) === String(id));
       if (!d) return;
       const w = d.werte || {};
-      const werte = { monat: d.monat || "", art: d.art || "regulaer", arbeitgeber: (this._d.zeilen || []).find((z) => (z.dokumente || []).some((x) => x.id === d.id))?.ag || "", leeren: false };
+      const werte = { monat: d.monat || "", art: d.art || "regulaer", arbeitgeber: (this._d.zeilen || []).find((z) => (z.dokumente || []).some((x) => x.id === d.id))?.ag || "", leeren: false, jahr: d.doc_art === "lstb" ? String(d.jahr || "") : "" };
       for (const f of this._d.felder) werte[`w_${f.key}`] = ok(w[f.key]) ? zahlF(w[f.key]).replace("−", "-") : "";
       this._form = { art: "korrektur", id: d.id, werte, vorher: { ...werte } };
       this._darstellen();
@@ -2703,6 +2729,10 @@
       if (!f || String(f.id) !== String(id)) return null;
       const w = f.werte;
       const daten = { paperless_id: Number(id) };
+      if (w.jahr !== f.vorher.jahr) {
+        if (w.jahr && !/^\d{4}$/.test(String(w.jahr).trim())) return this._sp.speichern(knopf, async () => "Jahr bitte vierstellig, z. B. 2025.");
+        daten.jahr = String(w.jahr || "").trim();
+      }
       if (w.monat !== f.vorher.monat) {
         if (w.monat && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(w.monat).trim())) return this._sp.speichern(knopf, async () => "Monat bitte als JJJJ-MM, z. B. 2026-03.");
         daten.monat = String(w.monat || "").trim();
