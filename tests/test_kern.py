@@ -1,0 +1,205 @@
+"""Ablauf in (nachgebildetem) Home Assistant: Einrichten, Paperless lesen, Konto, Dienste, Rechte, Diagnose."""
+
+from __future__ import annotations
+
+import asyncio
+import types
+from typing import Any
+
+import beispiele as b
+import ha_attrappe
+import pytest
+from conftest import gutschrift
+
+from custom_components import pebs_gehaltsabrechnungen as paket
+from custom_components.pebs_gehaltsabrechnungen import config_flow, quellen, sensor
+from custom_components.pebs_gehaltsabrechnungen.const import DOMAIN, KARTE_URL, NEU_LESEN_JE_LAUF
+
+AG_NAME = "Musterfirma GmbH"
+
+
+def _meta(pid: int, titel: str, art: str = "abrechnung", geaendert: str = "2026-01-30T10:00:00+01:00",
+          datum: str = "2026-01-28", typ: str = "Gehaltsabrechnung") -> dict[str, Any]:
+    return {"id": pid, "titel": titel, "datum": datum, "geaendert": geaendert, "hinzugefuegt": datum,
+            "korrespondent": AG_NAME, "typ": typ, "doc_art": art, "url": f"http://p.invalid/documents/{pid}/details"}
+
+
+class Paperless:
+    """Nachgebildetes Paperless: Liste und Texte."""
+
+    def __init__(self) -> None:
+        self.docs = {1: _meta(1, "Abrechnung Januar"), 2: _meta(2, "Gehaltsabrechnung", datum="2026-02-27"),
+                     3: _meta(3, "Lohnsteuerbescheinigung", art="lstb", typ="Lohnsteuerbescheinigung",
+                              datum="2026-02-10")}
+        self.texte = {1: b.SPALTEN_JANUAR, 2: b.LISTE_FEBRUAR, 3: b.LSTB_2025}
+        self.gelesen: list[int] = []
+
+    def einbauen(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(quellen, "paperless_zugang", lambda hass: {"url": "http://p.invalid", "token": "t",
+                                                                       "ssl": True})
+
+        async def dokumente(hass: Any, zugang: Any, typen: Any, typen_lstb: Any) -> dict[str, Any]:
+            return {"dokumente": [dict(d) for d in self.docs.values()], "vollstaendig": True,
+                    "typen": [{"name": "Gehaltsabrechnung", "art": "abrechnung", "anzahl": 2}]}
+
+        async def text(hass: Any, zugang: Any, pid: int) -> str:
+            self.gelesen.append(pid)
+            return self.texte.get(pid, "")
+
+        monkeypatch.setattr(quellen, "paperless_dokumente", dokumente)
+        monkeypatch.setattr(quellen, "paperless_text", text)
+
+
+def _konto_anmelden(hass: Any) -> None:
+    def buchungen(call: Any) -> dict[str, Any]:
+        d = call.data
+        assert d["richtung"] == "ein" and d["suche"] == "Musterfirma"
+        return {"buchungen": [gutschrift("g1", "2026-01-29", 2578.22), gutschrift("g2", "2026-02-27", 2600.00)],
+                "seiten": 1}
+
+    hass.services.async_register("pebs_kontoauszuege", "buchungen", buchungen)
+
+
+async def _einrichten(hass: Any) -> Any:
+    assert await paket.async_setup(hass, {})
+    entry = ha_attrappe.ConfigEntry(hass)
+    hass.config_entries.eintraege[DOMAIN] = [entry]
+    assert await paket.async_setup_entry(hass, entry)
+    return entry
+
+
+async def _dienst(hass: Any, name: str, daten: dict[str, Any] | None = None, benutzer: str | None = None) -> Any:
+    return await hass.services.async_call(DOMAIN, name, daten or {}, blocking=True, return_response=True,
+                                          benutzer=benutzer)
+
+
+def test_einrichten_lesen_dienste(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    pl = Paperless()
+    pl.einbauen(monkeypatch)
+    _konto_anmelden(hass)
+
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        assert KARTE_URL in hass.extra_js
+        erg = await _dienst(hass, "aktualisieren")
+        assert erg["ok"], erg
+        assert sorted(pl.gelesen) == [1, 2, 3]
+        d = await _dienst(hass, "daten")
+        assert d["paperless"]["abrechnungen"] == 2 and d["paperless"]["bescheinigungen"] == 1
+        jan = next(z for z in d["zeilen"] if z["monat"] == "2026-01")
+        assert jan["status"] == "da" and jan["werte"]["auszahlung"] == 2578.22
+        assert jan["konto"]["status"] == "ok"
+        feb = next(z for z in d["zeilen"] if z["monat"] == "2026-02")
+        assert feb["konto"]["status"] == "abweichung" and feb["konto"]["diff"] == round(2600 - 2654.66, 2)
+        lv = d["summen"]["musterfirma"]["2025"]["lstb"]
+        assert lv["status"] == "nur_bescheinigung" and lv["vergleich"][0]["bescheinigung"] == 55080.0
+        # Nichts geändert → nichts neu gelesen; geändert → nur dieses
+        pl.gelesen.clear()
+        await _dienst(hass, "aktualisieren")
+        assert pl.gelesen == []
+        pl.docs[2]["geaendert"] = "2026-03-01T08:00:00+01:00"
+        await _dienst(hass, "aktualisieren")
+        assert pl.gelesen == [2]
+        # In Paperless gelöscht → fällt heraus
+        del pl.docs[3]
+        await _dienst(hass, "aktualisieren")
+        assert "3" not in kern.sp["gelesen"]
+        # Korrektur von Hand und zurück
+        r = await _dienst(hass, "korrektur", {"paperless_id": 1, "werte": {"brutto": "4.600,00"}})
+        assert r["ok"]
+        d = await _dienst(hass, "daten")
+        assert next(z for z in d["zeilen"] if z["monat"] == "2026-01")["werte"]["brutto"] == 4600.0
+        assert (await _dienst(hass, "korrektur", {"paperless_id": 1, "zuruecksetzen": True}))["ok"]
+        # Entscheidungen im Assistenten
+        offen = await _dienst(hass, "assistent_offen", {"mit_verworfen": True})
+        assert offen["ok"] and [g["key"] for g in offen["gruppen"]] == ["fehlt", "pruefen"]
+        ids = [e["id"] for e in offen["gruppen"][1]["eintraege"]]
+        assert "k:musterfirma:2026-02" in ids
+        r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "pruefen", "id": "k:musterfirma:2026-02",
+                                                          "aktion": "passt"})
+        assert r["ok"], r
+        d = await _dienst(hass, "daten")
+        assert next(z for z in d["zeilen"] if z["monat"] == "2026-02")["konto"]["status"] == "quittiert"
+        # Sensor ohne Beträge
+        s = sensor.FehltSensor(entry)
+        assert isinstance(s.native_value, int)
+        assert "2578" not in str(s.extra_state_attributes)
+        await hass.warten()
+
+    asyncio.run(ablauf())
+
+
+def test_nur_administratoren(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    Paperless().einbauen(monkeypatch)
+    hass.auth.benutzer = {"admin": types.SimpleNamespace(is_admin=True), "kind": types.SimpleNamespace(is_admin=False)}
+
+    async def ablauf() -> None:
+        await _einrichten(hass)
+        assert (await _dienst(hass, "daten", benutzer="admin"))["version"]
+        with pytest.raises(ha_attrappe.Unauthorized):
+            await _dienst(hass, "daten", benutzer="kind")
+        with pytest.raises(ha_attrappe.Unauthorized):
+            await _dienst(hass, "einstellungen", {"nur_admins": False}, benutzer="kind")
+        assert (await _dienst(hass, "einstellungen", {"nur_admins": False}, benutzer="admin"))["ok"]
+        assert (await _dienst(hass, "daten", benutzer="kind"))["version"]
+        await hass.warten()
+
+    asyncio.run(ablauf())
+
+
+def test_ohne_paperless_und_viele_dokumente(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quellen, "paperless_zugang", lambda hass: None)
+
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        erg = await _dienst(hass, "aktualisieren")
+        assert not erg["ok"] and "Paperless-ngx" in erg["fehler"]
+        assert entry.runtime_data.daten()["paperless"]["da"] is False
+
+    asyncio.run(ablauf())
+
+    pl = Paperless()
+    pl.docs = {i: _meta(i, f"Gehaltsabrechnung {i}", geaendert=f"2026-01-{i % 28 + 1:02d}") for i in
+               range(1, NEU_LESEN_JE_LAUF + 6)}
+    pl.texte = {i: b.OHNE_MONAT for i in pl.docs}
+    pl.einbauen(monkeypatch)
+    hass2 = ha_attrappe.FakeHass()
+
+    async def ablauf2() -> None:
+        entry = await _einrichten(hass2)
+        await _dienst(hass2, "aktualisieren")
+        kern = entry.runtime_data
+        assert len(kern.sp["gelesen"]) == NEU_LESEN_JE_LAUF and kern.paperless["offen"] == 5
+        assert any(v[0] == 20 for v in hass2.geplant)  # der Rest gleich im nächsten Lauf
+
+    asyncio.run(ablauf2())
+
+
+def test_diagnose_ohne_inhalt(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    Paperless().einbauen(monkeypatch)
+
+    async def ablauf() -> None:
+        await _einrichten(hass)
+        await _dienst(hass, "aktualisieren")
+        dg = await _dienst(hass, "diagnose", {"layout": "1"})
+        assert dg["abrechnungen"] == 2 and dg["felder_erkannt"]["lohnsteuer"] == 2
+        assert dg["layout"]["id"] == 1 and "lohnsteuer" in dg["layout"]["felder"]
+        text = str(dg)
+        assert "Mustermann" not in text and "2.578,22" not in text and "2578.22" not in text
+        dg2 = await _dienst(hass, "diagnose", {"layout": "neueste", "lstb": True})
+        assert dg2["layout"]["felder"]
+
+    asyncio.run(ablauf())
+
+
+def test_einrichtung_nur_einmal(hass: Any) -> None:
+    async def ablauf() -> None:
+        flow = config_flow.GehaltsabrechnungenFlow()
+        flow.vorhanden = []
+        assert (await flow.async_step_user())["type"] == "form"
+        assert (await flow.async_step_user({}))["type"] == "create_entry"
+        flow.vorhanden = [object()]
+        assert (await flow.async_step_user())["reason"] == "single_instance_allowed"
+
+    asyncio.run(ablauf())

@@ -1,0 +1,375 @@
+"""Ablauf in Home Assistant: Paperless lesen, Gutschriften holen, auswerten, Dienste und Entscheidungen."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+import copy
+from datetime import timedelta
+import logging
+import time
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import lesen, logik, quellen
+from .const import (
+    ART_NAMEN,
+    ASSISTENT_DOMAIN,
+    ASSISTENT_SIGNAL,
+    FELD_NAMEN,
+    FELDER,
+    INTERVALL_MIN,
+    KARTE_TYP,
+    KONTO_EREIGNIS,
+    KONTO_SIGNAL,
+    LESER_VERSION,
+    LSTB_NAMEN,
+    NACHFRIST_TAGE,
+    NACHLAUF_S,
+    NAME,
+    NEU_LESEN_JE_LAUF,
+    SIGNAL_NEU,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    START_VERZOEGERUNG_S,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+ORTE_S = 10 * 60
+_META = ("titel", "datum", "geaendert", "hinzugefuegt", "korrespondent", "typ", "url")
+
+
+def _karten(knoten: Any, tiefe: int = 0) -> Any:
+    """Alle Karten unter einer Ansicht (auch in Abschnitten, Stapeln und bedingten Karten)."""
+    if tiefe > 10:
+        return
+    if isinstance(knoten, list):
+        for x in knoten:
+            yield from _karten(x, tiefe + 1)
+    elif isinstance(knoten, dict):
+        if tiefe and isinstance(knoten.get("type"), str):
+            yield knoten
+        for wert in knoten.values():
+            if isinstance(wert, (dict, list)):
+                yield from _karten(wert, tiefe + 1)
+
+
+def _lesen_sync(meta: dict[str, Any], text: str, heute: Any) -> dict[str, Any]:
+    """Ein Dokument lesen (läuft im Hintergrund-Thread) → Eintrag für den Speicher."""
+    if meta["doc_art"] == "lstb":
+        r = lesen.lstb_lesen(text, meta["titel"], meta["datum"], heute)
+        teil = {k: r[k] for k in ("werte", "jahr", "jahr_quelle", "von", "bis", "leer")}
+    else:
+        r = lesen.abrechnung_lesen(text, meta["titel"], meta["datum"], heute)
+        teil = {k: r[k] for k in ("werte", "jahr", "quelle", "monat", "monat_quelle", "art", "leer")}
+    return {**meta, **teil, "v": LESER_VERSION}
+
+
+class Kern:
+    """Hält Speicher, gelesene Dokumente, Gutschriften und das Ergebnis."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        self.sp: dict[str, Any] = logik.speicher_sauber({})
+        self.erg: dict[str, Any] = {}
+        self.konto: dict[str, Any] = {"da": False, "je_ag": {}}
+        self.paperless: dict[str, Any] = {"da": None, "typen": [], "abrechnungen": 0, "bescheinigungen": 0, "offen": 0}
+        self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "grund": ""}
+        self._abmelden: list[Callable[[], None]] = []
+        self._nachlauf: dict[str, Callable[[], None]] = {}
+        self._sperre = asyncio.Lock()
+        self._rechnung = 0
+        self._weiter_lesen = False
+        self._orte: dict[str, Any] = {}
+        self._orte_zeit = 0.0
+
+    # ------------------------------------------------------------ Start und Speicher
+
+    async def async_laden(self) -> None:
+        self.sp = logik.speicher_sauber(await self.store.async_load())
+        await self._rechnen()
+
+    async def async_start(self) -> None:
+        self._abmelden.append(async_call_later(self.hass, START_VERZOEGERUNG_S, self._zeitplan))
+        self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, timedelta(minutes=INTERVALL_MIN)))
+        # Neue Auswertung im Assistenten (z. B. eine hochgeladene Abrechnung) oder neue Buchungen: bald neu lesen
+        for signal, teil in ((ASSISTENT_SIGNAL, "paperless"), (KONTO_SIGNAL, "konto")):
+            self._abmelden.append(async_dispatcher_connect(
+                self.hass, signal, callback(lambda *_a, t=teil: self._anstossen(t))))
+        self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, callback(lambda _e: self._anstossen("konto"))))
+
+    @callback
+    def async_stop(self) -> None:
+        for weg in self._abmelden:
+            weg()
+        self._abmelden.clear()
+        for weg in self._nachlauf.values():
+            weg()
+        self._nachlauf.clear()
+
+    def _speichern(self) -> None:
+        self.store.async_delay_save(lambda: self.sp, 3)
+
+    @callback
+    def _anstossen(self, teil: str, warten: float = NACHLAUF_S) -> None:
+        if teil in self._nachlauf:
+            return
+
+        async def los(_jetzt: Any = None) -> None:
+            self._nachlauf.pop(teil, None)
+            await self.aktualisieren(f"neu:{teil}", {teil})
+
+        self._nachlauf[teil] = async_call_later(self.hass, warten, los)
+
+    async def _zeitplan(self, *_: Any) -> None:
+        await self.aktualisieren("zeitplan")
+
+    # ------------------------------------------------------------ Lesen und Rechnen
+
+    def _dokumente(self) -> list[dict[str, Any]]:
+        return [g for g in self.sp["gelesen"].values() if isinstance(g, dict) and g.get("doc_art")]
+
+    async def aktualisieren(self, grund: str = "hand", teile: set[str] | None = None) -> dict[str, Any]:
+        """Paperless und/oder Konto neu lesen und neu auswerten. Läuft schon eine, wird gewartet."""
+        async with self._sperre:
+            teile = teile or {"paperless", "konto"}
+            self.stand["laeuft"] = True
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+            fehler: list[str] = []
+            if "paperless" in teile:
+                try:
+                    await self._paperless_lesen()
+                except quellen.QuellenFehler as err:
+                    fehler.append(str(err))
+                except Exception as err:  # noqa: BLE001 – unerwartete Antwort nicht als Absturz enden lassen
+                    _LOGGER.exception("%s: Paperless lesen fehlgeschlagen", NAME)
+                    fehler.append(f"Paperless lesen fehlgeschlagen: {err}")
+            await self._rechnen()  # liefert Arbeitgeber und Suchwörter für das Konto
+            if self.sp["einstellungen"]["konto"]:
+                try:
+                    await self._konto_lesen()
+                except quellen.QuellenFehler as err:
+                    fehler.append(str(err))
+            else:
+                self.konto = {"da": False, "aus": True, "je_ag": {}}
+            await self._rechnen()
+            self.stand.update(zeit=dt_util.now().isoformat(timespec="seconds"), laeuft=False, fehler=fehler, grund=grund)
+            self._speichern()
+            if fehler:
+                _LOGGER.warning("%s: %s", NAME, "; ".join(fehler))
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+        if self._weiter_lesen:
+            self._weiter_lesen = False
+            self._anstossen("paperless", 20)  # der Rest gleich im nächsten Lauf
+        return {"ok": not fehler, "fehler": "; ".join(fehler), **self._kurz()}
+
+    async def _paperless_lesen(self) -> None:
+        zugang = quellen.paperless_zugang(self.hass)
+        if zugang is None:
+            self.paperless = {**self.paperless, "da": False}
+            raise quellen.QuellenFehler("Paperless-ngx ist in Home Assistant nicht eingerichtet (Einstellungen › "
+                                        "Geräte & Dienste) – daher kommen die Abrechnungen.")
+        einst = self.sp["einstellungen"]
+        r = await quellen.paperless_dokumente(self.hass, zugang, einst["typen"], einst["typen_lstb"])
+        gelesen = self.sp["gelesen"]
+        neu: list[dict[str, Any]] = []
+        for d in r["dokumente"]:
+            g = gelesen.get(str(d["id"]))
+            if g is None or g.get("v") != LESER_VERSION or g.get("geaendert") != d["geaendert"] \
+                    or g.get("doc_art") != d["doc_art"]:
+                neu.append(d)
+            else:
+                g.update({k: d[k] for k in _META})
+        neu.sort(key=lambda d: (d["geaendert"], d["id"]), reverse=True)
+        heute = dt_util.now().date()
+        for d in neu[:NEU_LESEN_JE_LAUF]:
+            text = await quellen.paperless_text(self.hass, zugang, d["id"])
+            gelesen[str(d["id"])] = await self.hass.async_add_executor_job(_lesen_sync, d, text, heute)
+        self._weiter_lesen = len(neu) > NEU_LESEN_JE_LAUF
+        if r["vollstaendig"]:
+            da = {str(d["id"]) for d in r["dokumente"]}
+            for pid in [p for p in gelesen if p not in da]:
+                gelesen.pop(pid, None)  # in Paperless gelöscht oder nicht mehr als Abrechnung eingeordnet
+        docs = self._dokumente()
+        self.paperless = {"da": True, "typen": r["typen"], "url": zugang["url"],
+                          "abrechnungen": sum(1 for d in docs if d.get("doc_art") == "abrechnung"),
+                          "bescheinigungen": sum(1 for d in docs if d.get("doc_art") == "lstb"),
+                          "offen": max(0, len(neu) - NEU_LESEN_JE_LAUF)}
+
+    async def _konto_lesen(self) -> None:
+        heute = dt_util.now().date()
+        arbeitgeber = [a for a in self.erg.get("arbeitgeber") or [] if not a["aus"] and a["key"] != logik.OHNE]
+        suche = {a["key"]: a["suchwort"] for a in arbeitgeber if a.get("suchwort")}
+        anfaenge = [m for a in arbeitgeber for m in (a.get("erste"), a.get("beginn")) if m]
+        von = f"{logik.monat_plus(min(anfaenge), -1)}-01" if anfaenge else f"{heute.year - 1}-01-01"
+        self.konto = await quellen.konto_gutschriften(self.hass, suche, von)
+
+    async def _rechnen(self) -> None:
+        self._rechnung += 1
+        nr = self._rechnung
+        sp = {k: copy.deepcopy(self.sp[k]) for k in ("einstellungen", "arbeitgeber", "korrekturen")}
+        sp["gelesen"] = {}
+        erg = await self.hass.async_add_executor_job(
+            logik.auswerten, copy.deepcopy(self._dokumente()), sp, copy.deepcopy(self.konto), dt_util.now().date())
+        if nr == self._rechnung:  # inzwischen neu gerechnet – das Neuere gilt
+            self.erg = erg
+
+    async def _nach_aenderung(self) -> None:
+        self._speichern()
+        await self._rechnen()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    def _kurz(self) -> dict[str, Any]:
+        offen = self.erg.get("offen") or {}
+        return {"abrechnungen": self.paperless.get("abrechnungen", 0), "fehlt": offen.get("fehlt", 0),
+                "pruefen": offen.get("pruefen", 0), "stand": self.stand.get("zeit")}
+
+    # ------------------------------------------------------------ Ausgaben
+
+    def daten(self) -> dict[str, Any]:
+        """Alles für die Karte."""
+        e = self.erg
+        return {
+            "version": VERSION, "heute": dt_util.now().date().isoformat(), "stand": self.stand,
+            "paperless": {k: self.paperless.get(k) for k in ("da", "typen", "abrechnungen", "bescheinigungen", "offen")},
+            "konto": {**(e.get("konto") or {}), "aus": not self.sp["einstellungen"]["konto"]},
+            "einstellungen": self.sp["einstellungen"], "nachfrist": NACHFRIST_TAGE,
+            "arbeitgeber": e.get("arbeitgeber") or [], "zeilen": e.get("zeilen") or [], "summen": e.get("summen") or {},
+            "gesamt": e.get("gesamt") or {}, "jahre": e.get("jahre") or [], "ohne_monat": e.get("ohne_monat") or [],
+            "lstb": e.get("lstb") or [], "hinweise": e.get("hinweise") or [], "offen": e.get("offen") or {},
+            "felder": [{"key": f, "name": FELD_NAMEN[f]} for f in FELDER], "arten": ART_NAMEN, "lstb_namen": LSTB_NAMEN,
+            "assistent": self.hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"),
+        }
+
+    def offen(self) -> dict[str, int]:
+        return dict(self.erg.get("offen") or {"fehlt": 0, "pruefen": 0})
+
+    # ------------------------------------------------------------ Dienste
+
+    async def async_dienst(self, name: str, d: dict[str, Any]) -> dict[str, Any]:
+        zeit = dt_util.now().isoformat(timespec="seconds")
+        if name == "daten":
+            return self.daten()
+        if name == "aktualisieren":
+            return await self.aktualisieren("hand")
+        if name == "korrektur":
+            erg = logik.korrektur_setzen(self.sp, d, zeit)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+            return erg
+        if name == "arbeitgeber":
+            erg = logik.arbeitgeber_setzen(self.sp, d)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+                if any(k in d for k in ("suchwort", "gleich", "beginn", "aus")) and self.sp["einstellungen"]["konto"]:
+                    self.hass.async_create_task(self.aktualisieren("arbeitgeber", {"konto"}))
+            return erg
+        if name == "einstellungen":
+            vorher = copy.deepcopy(self.sp["einstellungen"])
+            erg = logik.einstellungen_setzen(self.sp, d)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+                e = self.sp["einstellungen"]
+                if (e["typen"], e["typen_lstb"]) != (vorher["typen"], vorher["typen_lstb"]):
+                    self.hass.async_create_task(self.aktualisieren("einstellungen"))
+                elif e["konto"] != vorher["konto"]:
+                    self.hass.async_create_task(self.aktualisieren("einstellungen", {"konto"}))
+            return erg
+        if name == "diagnose":
+            return await self._diagnose(d)
+        if name == "assistent_offen":
+            gruppen = copy.deepcopy(self.erg.get("entscheidungen") or [])
+            if not d.get("mit_verworfen"):
+                for g in gruppen:
+                    g["verworfen"] = []
+            return {"ok": True, "name": NAME, "gruppen": gruppen}
+        if name == "assistent_entscheiden":
+            erg = logik.entscheiden(self.sp, self.erg, str(d.get("gruppe") or ""), str(d.get("id") or ""),
+                                    str(d.get("aktion") or ""), d.get("werte") or {}, zeit)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+                return {"ok": True, "text": erg.get("text") or "Gespeichert."}
+            return {"ok": False, "fehler": erg.get("fehler") or "Nicht gespeichert."}
+        return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
+
+    async def _diagnose(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Nur Anzahlen – keine Beträge, Namen oder Texte. Mit layout: Aufbau einer Abrechnung ohne Inhalt."""
+        dg = logik.diagnose(self._dokumente(), self.erg)
+        dg.update(version=VERSION, stand=self.stand.get("zeit"), fehler=self.stand.get("fehler"),
+                  paperless={k: self.paperless.get(k) for k in ("da", "typen", "abrechnungen", "bescheinigungen",
+                                                                 "offen")},
+                  einstellungen={k: v for k, v in self.sp["einstellungen"].items()},
+                  korrekturen=len(self.sp["korrekturen"]))
+        wahl = d.get("layout")
+        if wahl:
+            docs = [x for x in self._dokumente() if x.get("doc_art") == ("lstb" if d.get("lstb") else "abrechnung")]
+            if str(wahl).isdigit():
+                ziel = next((x for x in docs if int(x["id"]) == int(wahl)), None)
+            elif wahl == "wenigste":
+                ziel = min(docs, key=lambda x: (len(x.get("werte") or {}), x.get("datum") or ""), default=None)
+            else:
+                ziel = max(docs, key=lambda x: (x.get("datum") or "", x["id"]), default=None)
+            zugang = quellen.paperless_zugang(self.hass)
+            if ziel is None or zugang is None:
+                dg["layout"] = {"fehler": "Kein passendes Dokument oder Paperless nicht eingerichtet."}
+            else:
+                try:
+                    text = await quellen.paperless_text(self.hass, zugang, ziel["id"])
+                except quellen.QuellenFehler as err:
+                    dg["layout"] = {"fehler": str(err)}
+                else:
+                    if d.get("lstb"):
+                        r = lesen.lstb_lesen(text, "", "")
+                        erkannt = {"felder": sorted(r["werte"]), "jahr_aus": r["jahr_quelle"]}
+                    else:
+                        r = lesen.abrechnung_lesen(text, "", "")
+                        erkannt = {"felder": sorted(r["werte"]), "wege": r["quelle"], "jahreswerte": sorted(r["jahr"]),
+                                   "monat_aus": r["monat_quelle"], "art": r["art"]}
+                    dg["layout"] = {"id": ziel["id"], "zeilen": lesen.maskiert(text), **erkannt}
+        return dg
+
+    # ------------------------------------------------------------ Wo steht die Karte?
+
+    async def ort(self) -> dict[str, Any]:
+        """Wo steht die Karte (für Sprünge aus anderen peBs-Karten)? 10 Minuten gemerkt."""
+        if self._orte and time.monotonic() - self._orte_zeit < ORTE_S:
+            return self._orte
+        gefunden: dict[str, Any] = {}
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None)
+            if dashboards is None and isinstance(lovelace, dict):
+                dashboards = lovelace.get("dashboards")
+            panels = self.hass.data.get("frontend_panels") or {}
+            for url_path, dash in list((dashboards or {}).items()):
+                try:
+                    cfg = await dash.async_load(False)
+                except Exception:  # noqa: BLE001 – leeres oder fehlerhaftes Dashboard
+                    continue
+                if not isinstance(cfg, dict):
+                    continue
+                basis = url_path or "lovelace"
+                panel = panels.get(basis) if isinstance(panels, dict) else None
+                dash_titel = str(getattr(panel, "sidebar_title", None) or "").strip() or (
+                    "Übersicht" if basis == "lovelace" else basis)
+                for nr, ansicht in enumerate(cfg.get("views") or []):
+                    if not isinstance(ansicht, dict):
+                        continue
+                    if any(k["type"] == KARTE_TYP for k in _karten(ansicht)) and "eigen" not in gefunden:
+                        name = str(ansicht.get("title") or "").strip()
+                        gefunden["eigen"] = {"titel": " › ".join(x for x in (dash_titel, name) if x),
+                                             "pfad": f"/{basis}/{ansicht.get('path') or nr}"}
+        except Exception:  # noqa: BLE001 – ohne Fundstelle bleibt der Sprung aus
+            _LOGGER.debug("%s: Karte in den Dashboards nicht gefunden", NAME, exc_info=True)
+        self._orte = gefunden
+        self._orte_zeit = time.monotonic()
+        return gefunden

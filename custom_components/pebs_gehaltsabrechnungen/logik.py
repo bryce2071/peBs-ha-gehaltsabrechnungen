@@ -1,0 +1,1044 @@
+"""Auswerten ohne Home Assistant: Arbeitgeber, Monate, Vollständigkeit, Jahressummen, Abgleich mit Konto und
+Lohnsteuerbescheinigung, Entscheidungen für den peBs Assistenten.
+
+Eingang sind die gelesenen Dokumente (Paperless-Angaben plus Ergebnis aus ``lesen``), der Speicher (Einstellungen,
+Arbeitgeber, Korrekturen) und – wenn da – Gutschriften aus peBs Kontoauszüge je Arbeitgeber.
+
+Regeln (auch im README und in der Erklärung der Karte):
+- Je Arbeitgeber und Monat zählt die Monatsabrechnung. Eine Korrektur ersetzt den Monat (die neueste gilt), eine
+  Sonderzahlung zählt dazu. Zwei gleiche Abrechnungen zählen einmal; zwei verschiedene ohne Kennzeichnung kommen zur
+  Entscheidung in den Assistenten (bis dahin zählt die neuere).
+- Erwartet wird jeder Monat vom Beginn (Einstellung, sonst die erste Abrechnung oder die erste Gehaltsgutschrift) bis
+  zum Ende (Einstellung) bzw. bis heute. Ein Monat fehlt erst NACHFRIST_TAGE nach seinem Ende. Kommt seit
+  ENDE_NACH_MONATEN fälligen Monaten weder Abrechnung noch Gutschrift, gilt der Arbeitgeber als vermutlich beendet
+  (Rückfrage im Assistenten statt vieler fehlender Monate).
+- Konto: Gutschrift mit genau dem Auszahlungsbetrag (sonst Netto) im Zeitfenster des Monats → passt; der übliche
+  Abstand zwischen Monat und Gutschrift wird aus den passenden gelernt.
+"""
+
+from __future__ import annotations
+
+import calendar
+from datetime import date, timedelta
+import re
+import statistics
+from typing import Any
+
+from .const import (
+    ARTEN,
+    ENDE_NACH_MONATEN,
+    FELD_NAMEN,
+    FELDER,
+    LSTB_AB_TAG,
+    LSTB_FELDER,
+    LSTB_NAMEN,
+    MAX_ARBEITGEBER,
+    MAX_KORREKTUREN,
+    MAX_TEXT,
+    MAX_TYPEN,
+    NACHFRIST_TAGE,
+    STEUER_FELDER,
+    SV_FELDER,
+    TOLERANZ_EUR,
+)
+
+_MONAT = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+MONATE_L = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November",
+            "Dezember")
+OHNE = "ohne"  # Schlüssel für Abrechnungen ohne Korrespondent in Paperless
+RECHTSFORMEN = {"gmbh", "mbh", "ag", "kg", "ohg", "se", "co", "kgaa", "ug", "ev", "e", "v", "gbr", "eg", "partg",
+                "holding", "gruppe", "group", "deutschland", "germany", "und", "the", "der", "die", "das", "haftungs",
+                "beschränkt", "beschraenkt", "gesellschaft", "&", "ltd", "inc", "gmbh&co"}
+
+
+# ---------------------------------------------------------------- kleine Hilfen
+
+def r2(x: float) -> float:
+    return round(float(x) + 0.0, 2)
+
+
+def txt(wert: Any, laenge: int = MAX_TEXT) -> str:
+    return re.sub(r"\s+", " ", str(wert or "")).strip()[:laenge]
+
+
+def monat_ok(m: Any) -> str:
+    s = str(m or "").strip()[:7]
+    return s if _MONAT.match(s) else ""
+
+
+def monat_plus(m: str, n: int) -> str:
+    j, mo = int(m[:4]), int(m[5:7]) - 1 + n
+    return f"{j + mo // 12:04d}-{mo % 12 + 1:02d}"
+
+
+def monate_zwischen(von: str, bis: str, grenze: int = 600) -> list[str]:
+    aus: list[str] = []
+    m = von
+    while m and bis and m <= bis and len(aus) < grenze:
+        aus.append(m)
+        m = monat_plus(m, 1)
+    return aus
+
+
+def monatsende(m: str) -> date:
+    j, mo = int(m[:4]), int(m[5:7])
+    return date(j, mo, calendar.monthrange(j, mo)[1])
+
+
+def faellig(m: str, heute: date) -> bool:
+    """Darf die Abrechnung dieses Monats schon da sein?"""
+    return heute >= monatsende(m) + timedelta(days=NACHFRIST_TAGE)
+
+
+def monat_name(m: str) -> str:
+    return f"{MONATE_L[int(m[5:7]) - 1]} {m[:4]}" if monat_ok(m) else m
+
+
+def _datum(s: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(s or "")[:10])
+    except ValueError:
+        return None
+
+
+def _euro(x: float | None) -> str:
+    if x is None:
+        return "–"
+    s = f"{abs(x):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'−' if x < 0 else ''}{s} €"
+
+
+def ag_schluessel(name: Any) -> str:
+    """Kennung eines Arbeitgebers aus dem Namen (Schreibweise und Rechtsform egal)."""
+    n = str(name or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    woerter = [w for w in re.split(r"[^a-z0-9]+", n) if w and w not in RECHTSFORMEN]
+    return "-".join(woerter)[:60] or OHNE
+
+
+def suchwort_vorschlag(name: Any) -> str:
+    """Wort, mit dem die Gutschriften im Konto gesucht werden: das längste Wort des Namens ohne Rechtsform."""
+    woerter = [w for w in re.split(r"[^A-Za-zÄÖÜäöüß0-9]+", str(name or ""))
+               if len(w) >= 3 and w.lower() not in RECHTSFORMEN]
+    return max(woerter, key=len) if woerter else ""
+
+
+# ---------------------------------------------------------------- Speicher
+
+def speicher_sauber(roh: Any) -> dict[str, Any]:
+    """Gespeichertes prüfen und ergänzen – Unbekanntes fällt weg."""
+    sp = roh if isinstance(roh, dict) else {}
+    e = sp.get("einstellungen") if isinstance(sp.get("einstellungen"), dict) else {}
+    aus: dict[str, Any] = {
+        "einstellungen": {
+            "nur_admins": bool(e.get("nur_admins", True)),
+            "konto": bool(e.get("konto", True)),
+            "typen": _liste(e.get("typen")),
+            "typen_lstb": _liste(e.get("typen_lstb")),
+            "pruefen_ab": str(e.get("pruefen_ab") or "")[:4] if str(e.get("pruefen_ab") or "")[:4].isdigit() else "",
+        },
+        "arbeitgeber": {},
+        "korrekturen": {},
+        "gelesen": {},
+    }
+    for key, a in list((sp.get("arbeitgeber") or {}).items())[:MAX_ARBEITGEBER * 3]:
+        if isinstance(a, dict) and isinstance(key, str) and key:
+            aus["arbeitgeber"][key[:60]] = _ag_sauber(a)
+    for pid, k in list((sp.get("korrekturen") or {}).items())[:MAX_KORREKTUREN]:
+        if isinstance(k, dict) and str(pid).isdigit():
+            kk = _korrektur_sauber(k)
+            if kk:
+                aus["korrekturen"][str(pid)] = kk
+    for pid, g in (sp.get("gelesen") or {}).items():
+        if isinstance(g, dict) and str(pid).isdigit():
+            aus["gelesen"][str(pid)] = g
+    return aus
+
+
+def _liste(wert: Any) -> list[str]:
+    if isinstance(wert, str):
+        wert = wert.split(",")
+    if not isinstance(wert, list):
+        return []
+    aus: list[str] = []
+    for x in wert:
+        t = txt(x, 60)
+        if t and t.lower() not in [a.lower() for a in aus]:
+            aus.append(t)
+    return aus[:MAX_TYPEN]
+
+
+def _ag_sauber(a: dict[str, Any]) -> dict[str, Any]:
+    zahlung = a.get("zahlung") if a.get("zahlung") in ("ende", "voraus") else "ende"
+    return {
+        "name": txt(a.get("name"), 80), "person": txt(a.get("person"), 40), "beginn": monat_ok(a.get("beginn")),
+        "ende": monat_ok(a.get("ende")), "aus": bool(a.get("aus")), "suchwort": txt(a.get("suchwort"), 40),
+        "zahlung": zahlung, "gleich": txt(a.get("gleich"), 60), "weiter": bool(a.get("weiter")),
+        "ohne": sorted({m for m in (monat_ok(x) for x in a.get("ohne") or []) if m})[-300:],
+        "ohne_lstb": sorted({int(j) for j in a.get("ohne_lstb") or [] if str(j).isdigit()})[-50:],
+        "konto_ok": sorted({m for m in (monat_ok(x) for x in a.get("konto_ok") or []) if m})[-300:],
+        "lstb_ok": sorted({int(j) for j in a.get("lstb_ok") or [] if str(j).isdigit()})[-50:],
+        "monate_ok": sorted({m for m in (monat_ok(x) for x in a.get("monate_ok") or []) if m})[-300:],
+    }
+
+
+def _korrektur_sauber(k: dict[str, Any]) -> dict[str, Any]:
+    aus: dict[str, Any] = {}
+    if monat_ok(k.get("monat")):
+        aus["monat"] = monat_ok(k.get("monat"))
+    if k.get("art") in ARTEN:
+        aus["art"] = k["art"]
+    if txt(k.get("arbeitgeber"), 60):
+        aus["arbeitgeber"] = txt(k.get("arbeitgeber"), 60)
+    if str(k.get("jahr") or "").isdigit():
+        aus["jahr"] = int(k["jahr"])
+    werte = {}
+    for f, v in (k.get("werte") or {}).items():
+        if f in FELDER:
+            if v is None:
+                werte[f] = None
+            elif isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e8:
+                werte[f] = r2(v)
+    if werte:
+        aus["werte"] = werte
+    if k.get("geaendert"):
+        aus["geaendert"] = txt(k.get("geaendert"), 32)
+    return aus
+
+
+def ag_eintrag(sp: dict[str, Any], key: str) -> dict[str, Any]:
+    return sp["arbeitgeber"].get(key) or _ag_sauber({})
+
+
+def ag_aufloesen(sp: dict[str, Any], key: str) -> str:
+    """„zusammengefasst mit“ folgen (höchstens fünf Schritte, keine Kreise)."""
+    gesehen = {key}
+    for _ in range(5):
+        weiter = (sp["arbeitgeber"].get(key) or {}).get("gleich") or ""
+        if not weiter or weiter in gesehen:
+            break
+        gesehen.add(weiter)
+        key = weiter
+    return key
+
+
+# ---------------------------------------------------------------- Dokumente aufbereiten
+
+def _wirksam(dok: dict[str, Any], sp: dict[str, Any]) -> dict[str, Any]:
+    """Gelesenes plus Korrekturen von Hand → wirksames Dokument."""
+    k = sp["korrekturen"].get(str(dok["id"])) or {}
+    d = dict(dok)
+    werte = dict(dok.get("werte") or {})
+    hand: list[str] = []
+    for f, v in (k.get("werte") or {}).items():
+        hand.append(f)
+        if v is None:
+            werte.pop(f, None)
+        else:
+            werte[f] = v
+    d["werte"] = werte
+    d["hand"] = hand
+    if k.get("monat"):
+        d["monat"], d["monat_quelle"] = k["monat"], "hand"
+    if k.get("art"):
+        d["art"] = k["art"]
+        d["art_hand"] = True
+    if k.get("jahr") and dok.get("doc_art") == "lstb":
+        d["jahr"], d["jahr_quelle"] = k["jahr"], "hand"
+    roh_ag = k.get("arbeitgeber") or ag_schluessel(dok.get("korrespondent"))
+    d["ag"] = ag_aufloesen(sp, roh_ag)
+    return d
+
+
+def _betrag_fuer_konto(werte: dict[str, float]) -> float | None:
+    for f in ("auszahlung", "netto"):
+        if isinstance(werte.get(f), (int, float)):
+            return float(werte[f])
+    return None
+
+
+def _gleich(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Zwei Abrechnungen mit denselben Beträgen (doppelt abgelegt)?"""
+    wa, wb = a.get("werte") or {}, b.get("werte") or {}
+    felder = [f for f in ("brutto", "steuer_brutto", "netto", "auszahlung", "lohnsteuer") if f in wa and f in wb]
+    return bool(felder) and all(abs(wa[f] - wb[f]) < 0.005 for f in felder)
+
+
+def _reihenfolge(d: dict[str, Any]) -> tuple[str, str, int]:
+    return (str(d.get("datum") or ""), str(d.get("hinzugefuegt") or ""), int(d["id"]))
+
+
+def _monat_zaehlen(docs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    """Welche Abrechnungen eines Monats zählen? Setzt je Dokument zaehlt/grund; zurück: gezählte, Zustand
+    („“ = klar, „mehrdeutig“ = zwei verschiedene ohne Kennzeichnung)."""
+    for d in docs:
+        d["zaehlt"], d["grund"] = False, ""
+    aktiv = [d for d in docs if d.get("art") != "ignorieren"]
+    for d in docs:
+        if d.get("art") == "ignorieren":
+            d["grund"] = "zählt nicht (von dir so gesetzt)"
+    sonder = [d for d in aktiv if d.get("art") == "sonder"]
+    korr = sorted((d for d in aktiv if d.get("art") == "korrektur"), key=_reihenfolge)
+    regulaer = sorted((d for d in aktiv if d.get("art") not in ("sonder", "korrektur")), key=_reihenfolge)
+    zustand = ""
+    gezaehlt: list[dict[str, Any]] = []
+    if korr:
+        basis = korr[-1]
+        for d in regulaer + korr[:-1]:
+            d["grund"] = "ersetzt durch die Korrektur"
+    elif regulaer:
+        basis = regulaer[-1]
+        rest = regulaer[:-1]
+        for d in rest:
+            if _gleich(d, basis):
+                d["grund"] = "doppelt – zählt einmal"
+            else:
+                d["grund"] = "zählt nicht – neuere Abrechnung im selben Monat (zur Entscheidung im Assistenten)"
+                zustand = "mehrdeutig"
+    else:
+        basis = None
+    if basis is not None:
+        basis["zaehlt"] = True
+        gezaehlt.append(basis)
+    for d in sonder:
+        d["zaehlt"] = True
+        d["grund"] = "Sonderzahlung – zählt dazu"
+        gezaehlt.append(d)
+    return gezaehlt, zustand
+
+
+def _summe(docs: list[dict[str, Any]]) -> dict[str, float]:
+    s: dict[str, float] = {}
+    for d in docs:
+        for f, v in (d.get("werte") or {}).items():
+            if f in FELDER and isinstance(v, (int, float)):
+                s[f] = r2(s.get(f, 0.0) + v)
+    return s
+
+
+def _abgeleitet(w: dict[str, float]) -> dict[str, float]:
+    aus = dict(w)
+    if any(f in w for f in STEUER_FELDER):
+        aus["steuern"] = r2(sum(w.get(f, 0.0) for f in STEUER_FELDER))
+    if any(f in w for f in SV_FELDER):
+        aus["sozial"] = r2(sum(w.get(f, 0.0) for f in SV_FELDER))
+    return aus
+
+
+# ---------------------------------------------------------------- Konto
+
+def _fenster(m: str, zahlung: str) -> tuple[date, date]:
+    anfang = date(int(m[:4]), int(m[5:7]), 1)
+    if zahlung == "voraus":
+        return anfang - timedelta(days=20), anfang + timedelta(days=20)
+    return anfang + timedelta(days=12), monatsende(m) + timedelta(days=20)
+
+
+def _konto_abgleichen(zeilen: dict[str, dict[str, Any]], gutschriften: list[dict[str, Any]], zahlung: str,
+                      konto_ok: list[str]) -> dict[str, Any]:
+    """Gutschriften den Monaten eines Arbeitgebers zuordnen (zeilen: Monat → Zeile mit gezählten Dokumenten)."""
+    frei = sorted((g for g in gutschriften if _datum(g.get("datum")) and isinstance(g.get("betrag"), (int, float))),
+                  key=lambda g: g["datum"])
+    benutzt: set[str] = set()
+    versatz: list[int] = []
+    # 1. genau passende Beträge im Zeitfenster
+    for m, z in sorted(zeilen.items()):
+        von, bis = _fenster(m, zahlung)
+        for d in z["gezaehlt"]:
+            ziel = _betrag_fuer_konto(d.get("werte") or {})
+            if ziel is None:
+                continue
+            for g in frei:
+                gd = _datum(g["datum"])
+                if g["id"] in benutzt or not (von <= gd <= bis) or abs(abs(g["betrag"]) - ziel) > 0.01:
+                    continue
+                benutzt.add(g["id"])
+                d["konto"] = {"status": "ok", "datum": g["datum"][:10], "betrag": r2(abs(g["betrag"])), "id": g["id"]}
+                versatz.append((gd - date(int(m[:4]), int(m[5:7]), 1)).days)
+                break
+    # 2. übrige Gutschriften einem Monat zuordnen – mit dem gelernten üblichen Abstand
+    if versatz:
+        ueblich = int(statistics.median(versatz))
+    else:
+        ueblich = -12 if zahlung == "voraus" else 27
+    rest: dict[str, list[dict[str, Any]]] = {}
+    for g in frei:
+        if g["id"] in benutzt:
+            continue
+        gd = _datum(g["datum"])
+        bezug = gd - timedelta(days=ueblich) + timedelta(days=14)  # Mitte des Monats, zu dem sie gehört
+        rest.setdefault(f"{bezug.year:04d}-{bezug.month:02d}", []).append(g)
+    return {"rest": rest, "ueblich": ueblich, "gefunden": len(frei), "zugeordnet": len(benutzt)}
+
+
+# ---------------------------------------------------------------- Auswerten
+
+def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[str, Any] | None,
+              heute: date) -> dict[str, Any]:
+    """Alles für Karte, Sensor und Assistent."""
+    konto = konto or {}
+    einst = sp["einstellungen"]
+    jetzt_m = f"{heute.year:04d}-{heute.month:02d}"
+    wirksam = [_wirksam(d, sp) for d in dokumente]
+    abrechnungen = [d for d in wirksam if d.get("doc_art") == "abrechnung"]
+    bescheinigungen = [d for d in wirksam if d.get("doc_art") == "lstb"]
+    ohne_monat = [d for d in abrechnungen if not monat_ok(d.get("monat"))]
+
+    # Arbeitgeber: Name aus Paperless (der häufigste), Einstellungen aus dem Speicher
+    namen: dict[str, dict[str, int]] = {}
+    for d in wirksam:
+        if d.get("korrespondent"):
+            namen.setdefault(d["ag"], {})
+            namen[d["ag"]][d["korrespondent"]] = namen[d["ag"]].get(d["korrespondent"], 0) + 1
+    keys = sorted({d["ag"] for d in wirksam})
+    arbeitgeber: list[dict[str, Any]] = []
+    zeilen: list[dict[str, Any]] = []
+    summen: dict[str, dict[str, Any]] = {}
+    hinweise: list[dict[str, Any]] = []
+    konto_stat = {"da": bool(konto.get("da")), "gutschriften": 0, "zugeordnet": 0, "abweichung": 0}
+
+    for key in keys:
+        e = ag_eintrag(sp, key)
+        paperless_name = max(namen.get(key, {}).items(), key=lambda x: x[1])[0] if namen.get(key) else ""
+        name = e["name"] or paperless_name or ("Ohne Arbeitgeber" if key == OHNE else key)
+        docs = [d for d in abrechnungen if d["ag"] == key and monat_ok(d.get("monat"))]
+        lstb = [d for d in bescheinigungen if d["ag"] == key]
+        info: dict[str, Any] = {
+            "key": key, "name": name, "paperless_name": paperless_name, "person": e["person"], "aus": e["aus"],
+            "beginn": e["beginn"], "ende": e["ende"], "zahlung": e["zahlung"], "gleich": e["gleich"],
+            "suchwort": e["suchwort"] or suchwort_vorschlag(paperless_name or name),
+            "suchwort_eigen": bool(e["suchwort"]), "weiter": e["weiter"], "anzahl": len(docs), "lstb": len(lstb),
+            "ohne": e["ohne"], "ende_vermutet": "", "erste": "", "letzte": "",
+        }
+        je_monat: dict[str, list[dict[str, Any]]] = {}
+        for d in docs:
+            je_monat.setdefault(d["monat"], []).append(d)
+        monat_zeile: dict[str, dict[str, Any]] = {}
+        for m, liste in je_monat.items():
+            gezaehlt, zustand = _monat_zaehlen(liste)
+            monat_zeile[m] = {"gezaehlt": gezaehlt, "docs": liste, "zustand": zustand}
+        # Konto
+        gutschriften = [g for g in (konto.get("je_ag") or {}).get(key) or [] if isinstance(g, dict)]
+        k_erg = _konto_abgleichen(monat_zeile, gutschriften, e["zahlung"], e["konto_ok"]) if gutschriften \
+            else {"rest": {}, "ueblich": None, "gefunden": 0, "zugeordnet": 0}
+        konto_stat["gutschriften"] += k_erg["gefunden"]
+        konto_stat["zugeordnet"] += k_erg["zugeordnet"]
+        # Vor der ersten Gutschrift gibt es nichts zu vergleichen (Kontoauszüge reichen oft nicht so weit zurück)
+        konto_ab = min((str(g["datum"])[:7] for g in gutschriften if g.get("datum")), default="")
+        info["konto_gefunden"], info["konto_ab"] = k_erg["gefunden"], konto_ab
+        # typische Auszahlung (für „sieht nach Gehalt aus“)
+        typisch = [b for b in (_betrag_fuer_konto(z["gezaehlt"][0].get("werte") or {})
+                               for z in monat_zeile.values() if z["gezaehlt"]) if b]
+        median = statistics.median(typisch) if typisch else None
+
+        def gehaltsartig(g: dict[str, Any], median: float | None = median) -> bool:
+            return median is None or 0.5 * median <= abs(g["betrag"]) <= 1.6 * median
+
+        rest = {m: [g for g in gs if gehaltsartig(g)] for m, gs in k_erg["rest"].items()}
+        rest = {m: gs for m, gs in rest.items() if gs}
+        # Zeitraum
+        doc_monate = sorted(monat_zeile)
+        info["erste"], info["letzte"] = (doc_monate[0], doc_monate[-1]) if doc_monate else ("", "")
+        # Beginn: eingestellt, sonst die erste Abrechnung (Gutschriften davor zählen nicht – sonst kämen alle Jahre
+        # mit Kontoauszügen als „fehlt“; wer früher prüfen will, stellt den Beginn ein)
+        start = e["beginn"] or (doc_monate[0] if doc_monate else "")
+        if einst["pruefen_ab"] and start and start < f"{einst['pruefen_ab']}-01" and not e["beginn"]:
+            start = f"{einst['pruefen_ab']}-01"
+        ende = e["ende"]
+        if not ende and doc_monate and not e["weiter"]:
+            letzte = doc_monate[-1]
+            spaeter_gutschrift = any(m > letzte for m in rest)
+            faellige = [m for m in monate_zwischen(monat_plus(letzte, 1), jetzt_m) if faellig(m, heute)]
+            if len(faellige) >= ENDE_NACH_MONATEN and not spaeter_gutschrift:
+                info["ende_vermutet"] = letzte
+        bis = ende or info["ende_vermutet"] or jetzt_m
+        if doc_monate:
+            bis = max(bis, doc_monate[-1])
+        alle_monate = sorted(set(monate_zwischen(start, bis)) | set(doc_monate)) if start else list(doc_monate)
+        # Zeilen
+        fehlt = 0
+        for m in alle_monate:
+            z = monat_zeile.get(m) or {"gezaehlt": [], "docs": [], "zustand": ""}
+            werte = _summe(z["gezaehlt"])
+            if z["gezaehlt"]:
+                status = "da"
+            elif m in e["ohne"]:
+                status = "ohne"
+            elif start and m < start:
+                status = "vorher"
+            elif ende and m > ende:
+                status = "nachher"
+            elif not faellig(m, heute):
+                status = "kommt"
+            else:
+                status = "fehlt"
+                fehlt += 1
+            konto_info = _konto_zeile(z["gezaehlt"], rest.get(m) or [], m in e["konto_ok"]) \
+                if konto_ab and m >= monat_plus(konto_ab, -1) else None
+            if konto_info and konto_info.get("status") == "abweichung":
+                konto_stat["abweichung"] += 1
+            zeilen.append({
+                "ag": key, "monat": m, "status": status, "zustand": z["zustand"], "werte": _abgeleitet(werte),
+                "konto": konto_info,
+                "dokumente": [_dok_kurz(d) for d in sorted(z["docs"], key=_reihenfolge)],
+            })
+        info["fehlt"] = fehlt
+        # Jahressummen, Lohnsteuerbescheinigung, Jahreswerte
+        jahre = sorted({m[:4] for m in alle_monate} | {str(d.get("jahr")) for d in lstb if d.get("jahr")})
+        summen[key] = {}
+        for j in jahre:
+            zj = [z for z in zeilen if z["ag"] == key and z["monat"][:4] == j]
+            gez = [d for m in sorted(monat_zeile) if m[:4] == j for d in monat_zeile[m]["gezaehlt"]]
+            s = _abgeleitet(_summe(gez))
+            eintrag: dict[str, Any] = {
+                "werte": s, "monate": sum(1 for z in zj if z["status"] == "da"),
+                "fehlt": sum(1 for z in zj if z["status"] == "fehlt"), "kommt": sum(1 for z in zj if z["status"] == "kommt"),
+                "ohne": sum(1 for z in zj if z["status"] == "ohne"),
+                "sonder": sum(1 for d in gez if d.get("art") == "sonder"),
+            }
+            eintrag["lstb"] = _lstb_vergleich(int(j), lstb, s, e, heute, bool(gez))
+            eintrag["jahreswerte"] = _jahreswerte_pruefen(j, monat_zeile, e, start)
+            summen[key][j] = eintrag
+        arbeitgeber.append(info)
+
+    # Summen über alle (nicht ausgeblendeten) Arbeitgeber
+    gesamt: dict[str, dict[str, Any]] = {}
+    for a in arbeitgeber:
+        if a["aus"]:
+            continue
+        for j, s in summen.get(a["key"], {}).items():
+            g = gesamt.setdefault(j, {"werte": {}, "monate": 0, "fehlt": 0, "kommt": 0, "arbeitgeber": 0})
+            for f, v in s["werte"].items():
+                g["werte"][f] = r2(g["werte"].get(f, 0.0) + v)
+            for k in ("monate", "fehlt", "kommt"):
+                g[k] += s[k]
+            g["arbeitgeber"] += 1
+    offen = _offene(arbeitgeber, zeilen, summen, ohne_monat, wirksam, heute)
+    hinweise.extend(offen["hinweise"])
+    jahre_alle = sorted({z["monat"][:4] for z in zeilen} | set(gesamt), reverse=True)
+    return {
+        "arbeitgeber": arbeitgeber, "zeilen": zeilen, "summen": summen, "gesamt": gesamt, "jahre": jahre_alle,
+        "ohne_monat": [_dok_kurz(d) for d in sorted(ohne_monat, key=_reihenfolge)],
+        "lstb": [_lstb_kurz(d) for d in sorted(bescheinigungen, key=lambda d: (d.get("jahr") or 0, d["id"]))],
+        "hinweise": hinweise, "offen": {"fehlt": offen["fehlt"], "pruefen": offen["pruefen"]},
+        "entscheidungen": offen["entscheidungen"], "konto": konto_stat,
+        "dokumente": len(abrechnungen), "bescheinigungen": len(bescheinigungen),
+    }
+
+
+def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], quittiert: bool) -> dict[str, Any] | None:
+    if gezaehlt:
+        passend = [d["konto"] for d in gezaehlt if d.get("konto")]
+        ziel = r2(sum(b for b in (_betrag_fuer_konto(d.get("werte") or {}) for d in gezaehlt) if b is not None))
+        if len(passend) == len(gezaehlt):
+            return {"status": "ok", "datum": passend[0]["datum"], "betrag": r2(sum(p["betrag"] for p in passend))}
+        if rest:
+            offen = r2(sum(b for b in (_betrag_fuer_konto(d.get("werte") or {}) for d in gezaehlt if not d.get("konto"))
+                           if b is not None))
+            betrag = r2(sum(abs(g["betrag"]) for g in rest))
+            return {"status": "quittiert" if quittiert else "abweichung", "datum": rest[0]["datum"][:10],
+                    "betrag": betrag, "erwartet": offen, "diff": r2(betrag - offen)}
+        if passend:
+            return {"status": "teil", "datum": passend[0]["datum"], "betrag": r2(sum(p["betrag"] for p in passend)),
+                    "erwartet": ziel}
+        return {"status": "keine", "erwartet": ziel}
+    if rest:
+        return {"status": "gutschrift", "datum": rest[0]["datum"][:10], "betrag": r2(sum(abs(g["betrag"]) for g in rest))}
+    return None
+
+
+def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: d.get(k) for k in ("id", "titel", "datum", "url", "art", "zaehlt", "grund", "werte", "jahr",
+                                   "monat", "monat_quelle", "quelle", "hand", "leer", "konto", "korrespondent",
+                                   "art_hand") if d.get(k) not in (None, "", [], {})}
+
+
+def _lstb_kurz(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: d.get(k) for k in ("id", "titel", "datum", "url", "jahr", "jahr_quelle", "werte", "ag", "art",
+                                   "korrespondent", "leer") if d.get(k) not in (None, "", [], {})}
+
+
+def _lstb_vergleich(jahr: int, lstb: list[dict[str, Any]], summe: dict[str, float], e: dict[str, Any], heute: date,
+                    hat_abrechnungen: bool) -> dict[str, Any]:
+    passende = sorted((d for d in lstb if d.get("jahr") == jahr and d.get("art") != "ignorieren"),
+                      key=_reihenfolge)
+    if not passende:
+        erwartet = heute >= date(jahr + 1, *LSTB_AB_TAG)
+        if not hat_abrechnungen or jahr in e["ohne_lstb"]:
+            return {"status": "ohne" if jahr in e["ohne_lstb"] else "keine"}
+        return {"status": "fehlt" if erwartet else "kommt"}
+    d = passende[-1]
+    w = d.get("werte") or {}
+    if not hat_abrechnungen:
+        return {"status": "nur_bescheinigung", "id": d["id"], "url": d.get("url"), "titel": d.get("titel"),
+                "vergleich": [{"feld": f, "name": LSTB_NAMEN[f], "bescheinigung": w[f], "summe": None, "diff": None,
+                               "abweichung": False, "aus": FELD_NAMEN[f]} for f in LSTB_FELDER if f in w]}
+    vergleich = []
+    abweichung = False
+    for f in LSTB_FELDER:
+        if f not in w:
+            continue
+        quelle_feld = "steuer_brutto" if f == "brutto" and "steuer_brutto" in summe else f
+        s = summe.get(quelle_feld)
+        diff = r2(w[f] - s) if s is not None else None
+        weicht = diff is not None and abs(diff) > TOLERANZ_EUR
+        abweichung = abweichung or weicht
+        vergleich.append({"feld": f, "name": LSTB_NAMEN[f], "bescheinigung": w[f], "summe": s, "diff": diff,
+                          "abweichung": weicht, "aus": FELD_NAMEN[quelle_feld]})
+    status = "leer" if not vergleich else ("abweichung" if abweichung else "passt")
+    if status == "abweichung" and jahr in e["lstb_ok"]:
+        status = "gesehen"
+    return {"status": status, "id": d["id"], "url": d.get("url"), "titel": d.get("titel"), "vergleich": vergleich}
+
+
+def _jahreswerte_pruefen(jahr: str, monat_zeile: dict[str, dict[str, Any]], e: dict[str, Any], start: str
+                         ) -> dict[str, Any] | None:
+    """Kumulierte Jahreswerte auf den Abrechnungen mit der Summe der Monate vergleichen – nur, wenn alle Monate ab
+    Januar (bzw. ab Beginn der Beschäftigung) da sind."""
+    erster = f"{jahr}-01"
+    if start and start > erster:
+        if not (e["beginn"] and e["beginn"][:4] == jahr):
+            return None
+        erster = start
+    summe: dict[str, float] = {}
+    for m in monate_zwischen(erster, f"{jahr}-12"):
+        z = monat_zeile.get(m)
+        if not z or not z["gezaehlt"]:
+            if any(mm > m and mm[:4] == jahr for mm in monat_zeile):
+                return None  # Lücke vor späteren Monaten: das meldet schon „fehlt“
+            break
+        for d in z["gezaehlt"]:
+            for f, v in (d.get("werte") or {}).items():
+                summe[f] = r2(summe.get(f, 0.0) + v)
+        for d in z["gezaehlt"]:
+            j = d.get("jahr") or {}
+            abw = [f for f in ("steuer_brutto", "brutto", "lohnsteuer", "kirchensteuer", "soli", "kv", "rv", "av", "pv")
+                   if isinstance(j.get(f), (int, float)) and f in summe and abs(j[f] - summe[f]) > TOLERANZ_EUR]
+            if abw and m not in e["monate_ok"]:
+                return {"status": "abweichung", "monat": m, "felder": [FELD_NAMEN[f] for f in abw],
+                        "dokument": d["id"]}
+    return {"status": "passt"} if summe else None
+
+
+# ---------------------------------------------------------------- Hinweise und Entscheidungen
+
+HOCHLADEN = {"key": "hochladen", "name": "Hochladen", "icon": "mdi:file-upload-outline", "art": "hochladen",
+             "haupt": True}
+
+
+def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], summen: dict[str, Any],
+            ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date) -> dict[str, Any]:
+    namen = {a["key"]: a["name"] for a in arbeitgeber}
+    aus = {a["key"] for a in arbeitgeber if a["aus"]}
+    fehlt: list[dict[str, Any]] = []
+    pruefen: list[dict[str, Any]] = []
+    verworfen_f: list[dict[str, Any]] = []
+    verworfen_p: list[dict[str, Any]] = []
+    hinweise: list[dict[str, Any]] = []
+    for z in sorted(zeilen, key=lambda z: z["monat"], reverse=True):
+        if z["ag"] in aus:
+            continue
+        name = namen.get(z["ag"], z["ag"])
+        m = z["monat"]
+        if z["status"] == "fehlt":
+            k = z.get("konto") or {}
+            gut = f"Laut Konto kam am {_datum_de(k['datum'])} eine Gutschrift über {_euro(k['betrag'])}." \
+                if k.get("status") == "gutschrift" else ""
+            fehlt.append({"id": f"f:{z['ag']}:{m}", "datum": monatsende(m).isoformat(),
+                          "titel": f"Gehaltsabrechnung {monat_name(m)}", "unter": f"{name} · fehlt",
+                          "hinweis": " ".join(x for x in (gut, "Hochladen – oder sagen, dass es für diesen Monat keine "
+                                                              "gibt (z. B. Elternzeit, unbezahlter Urlaub).") if x),
+                          "aktionen": [HOCHLADEN,
+                                       {"key": "ohne", "name": "Gibt es nicht", "icon": "mdi:calendar-remove-outline"},
+                                       {"key": "ende", "name": "Beschäftigung endete vorher",
+                                        "icon": "mdi:briefcase-off-outline",
+                                        "frage": f"Ende bei {name} auf {monat_name(monat_plus(m, -1))} setzen? Spätere "
+                                                 "Monate werden dann nicht mehr erwartet."}]})
+        elif z["status"] == "ohne":
+            verworfen_f.append({"id": f"f:{z['ag']}:{m}", "datum": monatsende(m).isoformat(),
+                                "titel": f"Gehaltsabrechnung {monat_name(m)}", "unter": f"{name} · gibt es nicht",
+                                "aktionen": [{"key": "wiederherstellen", "name": "Doch erwarten", "icon": "mdi:restore",
+                                              "haupt": True}]})
+        if z.get("zustand") == "mehrdeutig":
+            docs = [d for d in z["dokumente"] if d.get("art") != "ignorieren"]
+            pruefen.append({"id": f"m:{z['ag']}:{m}", "datum": monatsende(m).isoformat(),
+                            "titel": f"{len(docs)} Abrechnungen für {monat_name(m)}", "unter": name,
+                            "paperless_id": docs[-1]["id"] if docs else None,
+                            "hinweis": "Die Beträge sind verschieden. Ist die neuere eine Korrektur (ersetzt die "
+                                       "ältere) oder eine Sonderzahlung (zählt dazu)? Bis dahin zählt nur die neuere.",
+                            "aktionen": [{"key": "korrektur", "name": "Neuere ersetzt die ältere",
+                                          "icon": "mdi:file-replace-outline", "haupt": True},
+                                         {"key": "sonder", "name": "Beide zählen (Sonderzahlung)",
+                                          "icon": "mdi:file-plus-outline"}]})
+        k = z.get("konto") or {}
+        if k.get("status") == "abweichung":
+            pruefen.append({"id": f"k:{z['ag']}:{m}", "datum": k["datum"], "titel": f"Gutschrift {monat_name(m)} weicht ab",
+                            "unter": name, "betrag": k["betrag"],
+                            "hinweis": f"Auf dem Konto {_euro(k['betrag'])}, laut Abrechnung {_euro(k.get('erwartet'))} "
+                                       f"({'+' if (k.get('diff') or 0) > 0 else ''}{_euro(k.get('diff'))}). Passt das so "
+                                       "(z. B. Vorschuss, Pfändung, Erstattung), oder stimmt eine Abrechnung nicht?",
+                            "aktionen": [{"key": "passt", "name": "Passt so", "icon": "mdi:check", "haupt": True}]})
+    for a in arbeitgeber:
+        if a["aus"]:
+            continue
+        if a.get("ende_vermutet"):
+            m = a["ende_vermutet"]
+            pruefen.append({"id": f"e:{a['key']}", "datum": monatsende(m).isoformat(),
+                            "titel": f"{a['name']}: seit {monat_name(monat_plus(m, 1))} keine Abrechnung",
+                            "unter": "Beschäftigung beendet?",
+                            "hinweis": f"Die letzte Abrechnung ist von {monat_name(m)}; danach kam auch keine "
+                                       "Gutschrift. Ist die Beschäftigung beendet? Sonst fehlen die Monate seitdem.",
+                            "aktionen": [{"key": "ende", "name": f"Ja – Ende {monat_name(m)}",
+                                          "icon": "mdi:briefcase-off-outline", "haupt": True},
+                                         {"key": "weiter", "name": "Nein, läuft weiter", "icon": "mdi:briefcase-outline"}]})
+        for j, s in sorted((summen.get(a["key"]) or {}).items(), reverse=True):
+            lv = s.get("lstb") or {}
+            if lv.get("status") == "fehlt":
+                fehlt.append({"id": f"l:{a['key']}:{j}", "datum": f"{int(j) + 1}-02-28",
+                              "titel": f"Lohnsteuerbescheinigung {j}", "unter": f"{a['name']} · fehlt",
+                              "hinweis": "Kommt bis Ende Februar vom Arbeitgeber (Ausdruck der elektronischen "
+                                         "Lohnsteuerbescheinigung). Damit lassen sich die Jahressummen prüfen.",
+                              "aktionen": [HOCHLADEN, {"key": "ohne", "name": "Gibt es nicht",
+                                                       "icon": "mdi:file-remove-outline"}]})
+            elif lv.get("status") == "ohne":
+                verworfen_f.append({"id": f"l:{a['key']}:{j}", "titel": f"Lohnsteuerbescheinigung {j}",
+                                    "unter": f"{a['name']} · gibt es nicht",
+                                    "aktionen": [{"key": "wiederherstellen", "name": "Doch erwarten",
+                                                  "icon": "mdi:restore", "haupt": True}]})
+            elif lv.get("status") == "abweichung":
+                felder = [v["name"] for v in lv.get("vergleich") or [] if v["abweichung"]]
+                pruefen.append({"id": f"j:{a['key']}:{j}", "datum": f"{int(j) + 1}-02-28",
+                                "titel": f"Lohnsteuerbescheinigung {j} passt nicht zur Summe", "unter": a["name"],
+                                "paperless_id": lv.get("id"),
+                                "hinweis": f"Abweichung bei: {', '.join(felder)}. Meist fehlt eine Abrechnung, eine "
+                                           "Korrektur ist nicht da oder ein Wert wurde falsch gelesen – im Tab „Gehalt“ "
+                                           "stehen die Zahlen nebeneinander.",
+                                "aktionen": [{"key": "passt", "name": "Gesehen", "icon": "mdi:eye-check-outline",
+                                              "haupt": True}]})
+            jw = s.get("jahreswerte") or {}
+            if jw.get("status") == "abweichung":
+                hinweise.append({"art": "jahreswerte", "ag": a["key"], "jahr": j, "monat": jw["monat"],
+                                 "text": f"{a['name']}: Die Jahreswerte auf der Abrechnung {monat_name(jw['monat'])} "
+                                         f"({', '.join(jw['felder'])}) passen nicht zur Summe der Monate – fehlt davor "
+                                         "eine Abrechnung, oder wurde ein Monat korrigiert?"})
+    for d in ohne_monat:
+        if d.get("art") == "ignorieren":
+            continue
+        pruefen.append({"id": f"d:{d['id']}:monat", "datum": str(d.get("datum") or "")[:10] or None,
+                        "titel": f"Monat fehlt: {d.get('titel') or 'Gehaltsabrechnung'}", "unter": "Abrechnungsmonat?",
+                        "paperless_id": d["id"],
+                        "felder": [{"key": "monat", "name": "Abrechnungsmonat (JJJJ-MM)", "typ": "text", "pflicht": True,
+                                    "wert": ""}],
+                        "aktionen": [{"key": "monat", "name": "Monat speichern", "icon": "mdi:calendar-check",
+                                      "formular": True, "haupt": True},
+                                     {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
+                                      "icon": "mdi:file-hidden"}]})
+    for d in wirksam:
+        if d.get("doc_art") != "abrechnung" or d.get("art") == "ignorieren" or not monat_ok(d.get("monat")):
+            if d.get("art") == "ignorieren" and d.get("art_hand"):
+                verworfen_p.append({"id": f"d:{d['id']}:ignoriert", "titel": d.get("titel") or "Dokument",
+                                    "unter": "zählt nicht", "paperless_id": d["id"],
+                                    "aktionen": [{"key": "wiederherstellen", "name": "Wieder zählen",
+                                                  "icon": "mdi:restore", "haupt": True}]})
+            continue
+        w = d.get("werte") or {}
+        if d.get("monat_quelle") == "datum":
+            pruefen.append({"id": f"d:{d['id']}:monat", "datum": str(d.get("datum") or "")[:10] or None,
+                            "titel": f"Monat geschätzt: {monat_name(d['monat'])}", "unter": d.get("titel") or "",
+                            "paperless_id": d["id"],
+                            "hinweis": "Im Text stand kein Abrechnungsmonat – genommen ist das Datum aus Paperless.",
+                            "felder": [{"key": "monat", "name": "Abrechnungsmonat (JJJJ-MM)", "typ": "text",
+                                        "pflicht": True, "wert": d["monat"]}],
+                            "aktionen": [{"key": "monat", "name": "Monat speichern", "icon": "mdi:calendar-check",
+                                          "formular": True, "haupt": True}]})
+        if not any(f in w for f in ("brutto", "steuer_brutto", "netto", "auszahlung")):
+            pruefen.append({"id": f"d:{d['id']}:werte", "datum": str(d.get("datum") or "")[:10] or None,
+                            "titel": f"Beträge nicht lesbar: {monat_name(d['monat'])}", "unter": namen.get(d["ag"], ""),
+                            "paperless_id": d["id"],
+                            "hinweis": "Kein Text in Paperless (Scan ohne Texterkennung?)" if d.get("leer") else
+                                       "Die Beträge ließen sich nicht lesen – bitte eintragen.",
+                            "felder": [{"key": f, "name": FELD_NAMEN[f], "typ": "zahl", "einheit": "€", "schritt": 0.01,
+                                        "pflicht": f == "brutto"} for f in ("brutto", "netto", "auszahlung")],
+                            "aktionen": [{"key": "werte", "name": "Speichern", "icon": "mdi:content-save-outline",
+                                          "formular": True, "haupt": True},
+                                         {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
+                                          "icon": "mdi:file-hidden"}]})
+    for d in wirksam:
+        if d.get("doc_art") == "lstb" and not d.get("jahr") and d.get("art") != "ignorieren":
+            pruefen.append({"id": f"d:{d['id']}:jahr", "titel": f"Jahr fehlt: {d.get('titel') or 'Bescheinigung'}",
+                            "unter": "Lohnsteuerbescheinigung", "paperless_id": d["id"],
+                            "felder": [{"key": "jahr", "name": "Jahr", "typ": "zahl", "pflicht": True,
+                                        "min": 1990, "max": heute.year, "schritt": 1}],
+                            "aktionen": [{"key": "jahr", "name": "Speichern", "icon": "mdi:calendar-check",
+                                          "formular": True, "haupt": True}]})
+    gruppen = [
+        {"key": "fehlt", "titel": "Fehlende Gehaltsabrechnungen", "icon": "mdi:file-alert-outline",
+         "text": "Monate ohne Gehaltsabrechnung (von Beginn bis heute je Arbeitgeber, mit Nachfrist nach Monatsende) und "
+                 "fehlende Lohnsteuerbescheinigungen. „Hochladen“ legt die Datei hier im Assistenten ab – nach der "
+                 "Texterkennung zählt sie im Tab „Gehalt“ mit.",
+         "leer": "Alle Gehaltsabrechnungen sind da.", "eintraege": fehlt, "verworfen": verworfen_f},
+        {"key": "pruefen", "titel": "Gehaltsabrechnungen prüfen", "icon": "mdi:file-search-outline",
+         "text": "Was sich beim Einlesen nicht sicher klären ließ: zwei Abrechnungen in einem Monat, geschätzter Monat, "
+                 "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe.",
+         "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
+    ]
+    return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise}
+
+
+def _datum_de(iso: str) -> str:
+    return f"{iso[8:10]}.{iso[5:7]}.{iso[:4]}" if len(iso or "") >= 10 else iso
+
+
+# ---------------------------------------------------------------- Ändern
+
+def korrektur_setzen(sp: dict[str, Any], d: dict[str, Any], zeit: str) -> dict[str, Any]:
+    pid = str(d.get("paperless_id") or d.get("id") or "")
+    if not pid.isdigit():
+        return {"ok": False, "fehler": "Welches Dokument? (paperless_id fehlt)"}
+    if d.get("zuruecksetzen"):
+        sp["korrekturen"].pop(pid, None)
+        return {"ok": True, "text": "Korrekturen entfernt – es gilt wieder, was gelesen wurde."}
+    k = dict(sp["korrekturen"].get(pid) or {})
+    if "monat" in d:
+        m = monat_ok(d.get("monat"))
+        if d.get("monat") and not m:
+            return {"ok": False, "fehler": "Monat bitte als JJJJ-MM, z. B. 2026-03."}
+        if m:
+            k["monat"] = m
+        else:
+            k.pop("monat", None)
+    if "art" in d:
+        if d.get("art") and d["art"] not in ARTEN:
+            return {"ok": False, "fehler": "Unbekannte Art."}
+        if d.get("art"):
+            k["art"] = d["art"]
+        else:
+            k.pop("art", None)
+    if "arbeitgeber" in d:
+        a = txt(d.get("arbeitgeber"), 60)
+        if a:
+            k["arbeitgeber"] = a
+        else:
+            k.pop("arbeitgeber", None)
+    if "jahr" in d:
+        if str(d.get("jahr") or "").isdigit():
+            k["jahr"] = int(d["jahr"])
+        else:
+            k.pop("jahr", None)
+    if isinstance(d.get("werte"), dict):
+        from .lesen import zahl_lesen  # noqa: PLC0415 – vermeidet einen Kreis beim Laden
+
+        werte = dict(k.get("werte") or {})
+        for f, v in d["werte"].items():
+            if f not in FELDER:
+                continue
+            if v in ("", None) and d.get("leeren"):
+                werte[f] = None
+            elif v in ("", None):
+                werte.pop(f, None)
+            else:
+                z = zahl_lesen(v)
+                if z is None:
+                    return {"ok": False, "fehler": f"{FELD_NAMEN[f]}: bitte eine Zahl, z. B. 1.234,56."}
+                werte[f] = z
+        if werte:
+            k["werte"] = werte
+        else:
+            k.pop("werte", None)
+    k = {**_korrektur_sauber(k), "geaendert": zeit} if _korrektur_sauber(k) else {}
+    if k:
+        if len(sp["korrekturen"]) >= MAX_KORREKTUREN and pid not in sp["korrekturen"]:
+            return {"ok": False, "fehler": "Zu viele Korrekturen gespeichert."}
+        sp["korrekturen"][pid] = k
+    else:
+        sp["korrekturen"].pop(pid, None)
+    return {"ok": True, "text": "Gespeichert."}
+
+
+def arbeitgeber_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+    key = txt(d.get("key") or d.get("arbeitgeber"), 60)
+    if not key:
+        return {"ok": False, "fehler": "Welcher Arbeitgeber? (key fehlt)"}
+    if key not in sp["arbeitgeber"] and len(sp["arbeitgeber"]) >= MAX_ARBEITGEBER * 3:
+        return {"ok": False, "fehler": "Zu viele Arbeitgeber gespeichert."}
+    e = dict(ag_eintrag(sp, key))
+    for feld in ("name", "person", "suchwort", "gleich"):
+        if feld in d:
+            e[feld] = txt(d.get(feld), 80 if feld == "name" else 60)
+    if e.get("gleich") == key:
+        e["gleich"] = ""
+    weiter, schritte = e.get("gleich") or "", 0
+    while weiter and schritte < 10:
+        if weiter == key:
+            return {"ok": False, "fehler": "Zusammenfassen geht nicht im Kreis."}
+        weiter = (sp["arbeitgeber"].get(weiter) or {}).get("gleich") or ""
+        schritte += 1
+    for feld in ("beginn", "ende"):
+        if feld in d:
+            m = monat_ok(d.get(feld))
+            if d.get(feld) and not m:
+                return {"ok": False, "fehler": f"{feld.capitalize()} bitte als JJJJ-MM, z. B. 2019-04."}
+            e[feld] = m
+    if e["beginn"] and e["ende"] and e["ende"] < e["beginn"]:
+        return {"ok": False, "fehler": "Das Ende liegt vor dem Beginn."}
+    if "zahlung" in d:
+        e["zahlung"] = "voraus" if d.get("zahlung") == "voraus" else "ende"
+    for feld in ("aus", "weiter"):
+        if feld in d:
+            e[feld] = bool(d.get(feld))
+    for liste, feld in (("ohne", "ohne_dazu"), ("konto_ok", "konto_ok_dazu"), ("monate_ok", "monate_ok_dazu")):
+        if monat_ok(d.get(feld)):
+            e[liste] = sorted(set(e[liste]) | {monat_ok(d[feld])})
+    if monat_ok(d.get("ohne_weg")):
+        e["ohne"] = [m for m in e["ohne"] if m != monat_ok(d["ohne_weg"])]
+    for liste, feld in (("ohne_lstb", "ohne_lstb_dazu"), ("lstb_ok", "lstb_ok_dazu")):
+        if str(d.get(feld) or "").isdigit():
+            e[liste] = sorted(set(e[liste]) | {int(d[feld])})
+    if str(d.get("ohne_lstb_weg") or "").isdigit():
+        e["ohne_lstb"] = [j for j in e["ohne_lstb"] if j != int(d["ohne_lstb_weg"])]
+    sp["arbeitgeber"][key] = _ag_sauber(e)
+    return {"ok": True, "text": "Gespeichert."}
+
+
+def einstellungen_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+    e = sp["einstellungen"]
+    for feld in ("nur_admins", "konto"):
+        if feld in d:
+            e[feld] = bool(d.get(feld))
+    for feld in ("typen", "typen_lstb"):
+        if feld in d:
+            e[feld] = _liste(d.get(feld))
+    if "pruefen_ab" in d:
+        j = str(d.get("pruefen_ab") or "").strip()[:4]
+        if j and not (j.isdigit() and 1990 <= int(j) <= 2100):
+            return {"ok": False, "fehler": "„Prüfen ab“ bitte als Jahr, z. B. 2020 – oder leer."}
+        e["pruefen_ab"] = j
+    return {"ok": True, "text": "Gespeichert.", "einstellungen": e}
+
+
+def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, aktion: str, werte: dict[str, Any],
+                zeit: str) -> dict[str, Any]:
+    """Antwort auf einen Knopf unter „Zu entscheiden“ im peBs Assistenten."""
+    teile = str(eid or "").split(":")
+    art = teile[0] if teile else ""
+    if gruppe not in ("fehlt", "pruefen"):
+        return {"ok": False, "fehler": "Unbekannte Gruppe."}
+    if art == "f" and len(teile) == 3 and monat_ok(teile[2]):
+        key, m = teile[1], teile[2]
+        if aktion == "ohne":
+            arbeitgeber_setzen(sp, {"key": key, "ohne_dazu": m})
+            return {"ok": True, "text": f"{monat_name(m)} wird nicht mehr erwartet."}
+        if aktion == "wiederherstellen":
+            arbeitgeber_setzen(sp, {"key": key, "ohne_weg": m})
+            return {"ok": True, "text": f"{monat_name(m)} wird wieder erwartet."}
+        if aktion == "ende":
+            ende = monat_plus(m, -1)
+            beginn = ag_eintrag(sp, key)["beginn"]
+            if beginn and ende < beginn:
+                return {"ok": False, "fehler": "Das Ende läge vor dem Beginn – bitte in der Karte einstellen."}
+            arbeitgeber_setzen(sp, {"key": key, "ende": ende, "weiter": False})
+            return {"ok": True, "text": f"Ende auf {monat_name(ende)} gesetzt."}
+        return {"ok": False, "fehler": "Unbekannte Aktion."}
+    if art == "l" and len(teile) == 3 and teile[2].isdigit():
+        key, j = teile[1], teile[2]
+        if aktion == "ohne":
+            arbeitgeber_setzen(sp, {"key": key, "ohne_lstb_dazu": j})
+            return {"ok": True, "text": f"Lohnsteuerbescheinigung {j} wird nicht mehr erwartet."}
+        if aktion == "wiederherstellen":
+            arbeitgeber_setzen(sp, {"key": key, "ohne_lstb_weg": j})
+            return {"ok": True, "text": f"Lohnsteuerbescheinigung {j} wird wieder erwartet."}
+        return {"ok": False, "fehler": "Unbekannte Aktion."}
+    if art == "j" and len(teile) == 3 and teile[2].isdigit() and aktion == "passt":
+        arbeitgeber_setzen(sp, {"key": teile[1], "lstb_ok_dazu": teile[2]})
+        return {"ok": True, "text": "Als gesehen markiert."}
+    if art == "k" and len(teile) == 3 and monat_ok(teile[2]) and aktion == "passt":
+        arbeitgeber_setzen(sp, {"key": teile[1], "konto_ok_dazu": teile[2]})
+        return {"ok": True, "text": "Gutschrift passt – gemerkt."}
+    if art == "e" and len(teile) == 2:
+        a = next((x for x in erg.get("arbeitgeber") or [] if x["key"] == teile[1]), None)
+        if aktion == "ende":
+            if not a or not a.get("ende_vermutet"):
+                return {"ok": False, "fehler": "Dazu gibt es nichts mehr zu entscheiden."}
+            arbeitgeber_setzen(sp, {"key": teile[1], "ende": a["ende_vermutet"], "weiter": False})
+            return {"ok": True, "text": f"Ende auf {monat_name(a['ende_vermutet'])} gesetzt."}
+        if aktion == "weiter":
+            arbeitgeber_setzen(sp, {"key": teile[1], "weiter": True})
+            return {"ok": True, "text": "Läuft weiter – fehlende Monate stehen jetzt unter „Fehlende Gehaltsabrechnungen“."}
+        return {"ok": False, "fehler": "Unbekannte Aktion."}
+    if art == "m" and len(teile) == 3 and monat_ok(teile[2]):
+        z = next((x for x in erg.get("zeilen") or [] if x["ag"] == teile[1] and x["monat"] == teile[2]), None)
+        docs = [d for d in (z or {}).get("dokumente") or [] if d.get("art") != "ignorieren"]
+        if len(docs) < 2:
+            return {"ok": False, "fehler": "Dazu gibt es nichts mehr zu entscheiden."}
+        neueste, aeltere = docs[-1], docs[:-1]
+        if aktion == "korrektur":
+            korrektur_setzen(sp, {"paperless_id": neueste["id"], "art": "korrektur"}, zeit)
+            return {"ok": True, "text": "Die neuere ersetzt die ältere."}
+        if aktion == "sonder":
+            for d in docs[1:]:
+                korrektur_setzen(sp, {"paperless_id": d["id"], "art": "sonder"}, zeit)
+            korrektur_setzen(sp, {"paperless_id": aeltere[0]["id"], "art": "regulaer"}, zeit)
+            return {"ok": True, "text": "Beide zählen."}
+        return {"ok": False, "fehler": "Unbekannte Aktion."}
+    if art == "d" and len(teile) == 3 and teile[1].isdigit():
+        pid = teile[1]
+        if aktion == "monat":
+            m = monat_ok((werte or {}).get("monat"))
+            if not m:
+                return {"ok": False, "fehler": "Monat bitte als JJJJ-MM, z. B. 2026-03."}
+            return {**korrektur_setzen(sp, {"paperless_id": pid, "monat": m}, zeit), "text": f"{monat_name(m)} gespeichert."}
+        if aktion == "jahr":
+            j = str((werte or {}).get("jahr") or "").split(".")[0]
+            if not j.isdigit():
+                return {"ok": False, "fehler": "Jahr bitte als Zahl, z. B. 2025."}
+            return korrektur_setzen(sp, {"paperless_id": pid, "jahr": j}, zeit)
+        if aktion == "werte":
+            werte = werte or {}
+            w = {f: werte.get(f) for f in ("brutto", "netto", "auszahlung") if werte.get(f) not in (None, "")}
+            if not w:
+                return {"ok": False, "fehler": "Bitte mindestens das Brutto eintragen."}
+            return korrektur_setzen(sp, {"paperless_id": pid, "werte": w}, zeit)
+        if aktion == "ignorieren":
+            korrektur_setzen(sp, {"paperless_id": pid, "art": "ignorieren"}, zeit)
+            return {"ok": True, "text": "Zählt nicht mehr."}
+        if aktion == "wiederherstellen":
+            korrektur_setzen(sp, {"paperless_id": pid, "art": ""}, zeit)
+            return {"ok": True, "text": "Zählt wieder."}
+        return {"ok": False, "fehler": "Unbekannte Aktion."}
+    return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht (mehr)."}
+
+
+# ---------------------------------------------------------------- Diagnose (nur Zahlen)
+
+def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, Any]:
+    abr = [d for d in dokumente if d.get("doc_art") == "abrechnung"]
+    lstb = [d for d in dokumente if d.get("doc_art") == "lstb"]
+    felder = {f: sum(1 for d in abr if f in (d.get("werte") or {})) for f in FELDER}
+    quellen: dict[str, int] = {}
+    for d in abr:
+        for q in (d.get("quelle") or {}).values():
+            quellen[q] = quellen.get(q, 0) + 1
+    monat_quelle: dict[str, int] = {}
+    for d in abr:
+        q = d.get("monat_quelle") or "keiner"
+        monat_quelle[q] = monat_quelle.get(q, 0) + 1
+    arten: dict[str, int] = {}
+    for d in abr:
+        arten[d.get("art") or "?"] = arten.get(d.get("art") or "?", 0) + 1
+    status: dict[str, int] = {}
+    for z in erg.get("zeilen") or []:
+        status[z["status"]] = status.get(z["status"], 0) + 1
+    lstb_vergleich: dict[str, int] = {}
+    for je in (erg.get("summen") or {}).values():
+        for s in je.values():
+            st = (s.get("lstb") or {}).get("status") or "?"
+            lstb_vergleich[st] = lstb_vergleich.get(st, 0) + 1
+    return {
+        "abrechnungen": len(abr), "ohne_text": sum(1 for d in abr if d.get("leer")),
+        "felder_erkannt": felder, "wege": quellen,
+        "mit_jahreswerten": sum(1 for d in abr if d.get("jahr")), "monat_aus": monat_quelle, "arten": arten,
+        "bescheinigungen": len(lstb), "bescheinigung_felder": {f: sum(1 for d in lstb if f in (d.get("werte") or {}))
+                                                             for f in LSTB_FELDER},
+        "bescheinigung_ohne_jahr": sum(1 for d in lstb if not d.get("jahr")),
+        "arbeitgeber": len(erg.get("arbeitgeber") or []), "monate": status, "konto": erg.get("konto") or {},
+        "lstb_vergleich": lstb_vergleich, "offen": erg.get("offen") or {},
+    }

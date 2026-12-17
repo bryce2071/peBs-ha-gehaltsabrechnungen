@@ -1,0 +1,15 @@
+{
+  "domain": "pebs_gehaltsabrechnungen",
+  "name": "peBs Gehaltsabrechnungen",
+  "after_dependencies": ["paperless_ngx", "pebs_assistent", "pebs_kontoauszuege", "lovelace"],
+  "codeowners": ["@bryce2071"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

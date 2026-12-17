@@ -1,0 +1,534 @@
+"""Gehaltsabrechnungen und Lohnsteuerbescheinigungen lesen – aus dem Text, den Paperless gespeichert hat.
+
+Reine Logik ohne Home Assistant (testbar mit ``python -m pytest tests``).
+
+Paperless legt den Text so ab, dass Spalten mit Leerzeichen erhalten bleiben. Jeder Wert wird auf zwei Wegen gesucht:
+
+1. **Zeile:** Bezeichnung und Betrag stehen in derselben Zeile („Gesamt-Brutto ......... 4.321,00“).
+2. **Spalten:** Eine Kopfzeile mit Bezeichnungen und ohne Beträge, darunter die Beträge an derselben Stelle
+   („Steuer-Brutto   Lohnsteuer   Kirchensteuer“ / „4.321,00   512,25   41,00“). Eine Zeile darunter, die mit „Jahr“
+   oder „kumuliert“ beginnt, liefert die Jahreswerte.
+
+Gefunden wird nur, was eindeutig ist; was fehlt, bleibt leer (die Karte zeigt es, korrigieren geht von Hand).
+Steuer-ID, Sozialversicherungsnummer, Bankverbindung und Namen werden nie gelesen.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+import re
+from typing import Any
+
+from .const import FELDER, TYPEN_ABRECHNUNG, TYPEN_ABRECHNUNG_GENAU, TYPEN_LSTB
+
+# ---------------------------------------------------------------- Zahlen
+
+# 1.234,56 · 1234,56 · -12,34 · 12,34- (Abzüge bei manchen Programmen) – keine Prozente, keine 4 Nachkommastellen
+_BETRAG = re.compile(
+    r"(?<![\d.,])(?P<vz>-)?(?P<ganz>\d{1,3}(?:\.\d{3})+|\d{1,7}),(?P<ct>\d{2})(?![\d,])(?P<nach>-)?(?!\s?%)"
+)
+# Lohnsteuerbescheinigung: Euro und Cent oft in zwei Spalten („45.678 90“) am Zeilenende
+_EURO_CENT_ENDE = re.compile(r"(?<![\d.,])(?P<ganz>\d{1,3}(?:\.\d{3})+|\d{1,7})[ \t]+(?P<ct>\d{2})\s*$")
+
+
+def _wert(m: re.Match[str]) -> float:
+    zahl = float(m.group("ganz").replace(".", "") + "." + m.group("ct"))
+    return -zahl if (m.groupdict().get("vz") or m.groupdict().get("nach")) else zahl
+
+
+def betraege(zeile: str) -> list[tuple[int, int, float]]:
+    """Alle Beträge einer Zeile als (Anfang, Ende, Wert)."""
+    return [(m.start(), m.end(), _wert(m)) for m in _BETRAG.finditer(zeile)]
+
+
+def zahl_lesen(text: Any) -> float | None:
+    """Zahl aus einer Eingabe: „1.234,56“, „1234,56“, „1234.56“, „-12“ – sonst None."""
+    if isinstance(text, bool):
+        return None
+    if isinstance(text, (int, float)):
+        return round(float(text), 2) if text == text and abs(text) < 1e9 else None  # noqa: PLR0124 (NaN)
+    s = str(text or "").strip().replace("€", "").replace("EUR", "").replace(" ", "").replace("\u00a0", "")
+    if not s:
+        return None
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif s.count(".") > 1:
+        s = s.replace(".", "")
+    try:
+        x = float(s)
+    except ValueError:
+        return None
+    return round(x, 2) if abs(x) < 1e9 else None
+
+
+# ---------------------------------------------------------------- Bezeichnungen
+
+_U = r"(?:ü|ue)"
+_A = r"(?:ä|ae)"
+# Je Feld: Muster der Bezeichnung (Groß-/Kleinschreibung egal). „^“ = Anfang der Zeile.
+_MUSTER_TEXT: dict[str, str] = {
+    "brutto": (
+        r"gesamt[\s-]*brutto|brutto[\s-]*gesamt|gesamt[\s-]*bez" + _U + r"ge|brutto[\s-]*verdienst|"
+        r"brutto[\s-]*bez" + _U + r"ge|brutto[\s-]*entgelt|summe[\s-]*(?:der[\s-]*)?brutto|gesamtverdienst|"
+        r"^\s*brutto(?:lohn|gehalt)?\b"
+    ),
+    "steuer_brutto": (
+        r"steuer[\s-]*brutto|steuerpfl(?:ichtiges|\.)?[\s-]*brutto|\blst\.?[\s-]*brutto|lohnsteuer[\s-]*brutto|"
+        r"\bst\.?[\s-]brutto|steuerbrutto"
+    ),
+    "lohnsteuer": (
+        r"\blohnsteuer\b(?![\s-]*(?:brutto|klasse|kl\b|tage|bescheinigung|pausch|frei|abzugs|-?id\b|identi|"
+        r"jahres|anmeld|merkmal|faktor))|\blst\b(?!\.?[\s-]*(?:brutto|kl|tage|pausch|-?id\b))|\blohnst\.(?!\s*brutto)"
+    ),
+    "soli": r"solidarit" + _A + r"tszuschl\w*\.?|soli[\s-]*zuschlag|\bsoli\b|\bsolz\b",
+    "kirchensteuer": (
+        r"kirchensteuer\b(?![\s-]*(?:merkmal|brutto|pflicht|satz|abzugs))|\bkist\b(?![\s-]*(?:merkmal|satz))|"
+        r"\bkirchenst\b\.?"
+    ),
+    "kv": (
+        r"\bkv[\s-]*(?:beitrag|beitr\b\.?|an[\s-]*anteil|anteil)|krankenvers(?:icherung)?(?:s?beitrag)?\b"
+        r"(?![\s-]*(?:brutto|nummer|nr\b|pflicht|frei|zuschu))|\bkv\b(?![\s-]*(?:brutto|pflicht|nr\b|nummer|tage|frei|"
+        r"zusatz|zuschu|satz|ag\b|-?ag-|arbeitgeber))"
+    ),
+    "rv": (
+        r"\brv[\s-]*(?:beitrag|beitr\b\.?|an[\s-]*anteil|anteil)|rentenvers(?:icherung)?(?:s?beitrag)?\b"
+        r"(?![\s-]*(?:brutto|nummer|nr\b|pflicht|frei))|\brv\b(?![\s-]*(?:brutto|pflicht|nr\b|nummer|tage|frei|ag\b|"
+        r"-?ag-|arbeitgeber))"
+    ),
+    "av": (
+        r"\bav[\s-]*(?:beitrag|beitr\b\.?|an[\s-]*anteil|anteil)|arbeitslosenvers(?:icherung)?(?:s?beitrag)?\b"
+        r"(?![\s-]*(?:brutto|pflicht|frei))|\bav\b(?![\s-]*(?:brutto|pflicht|tage|frei|ag\b|-?ag-|arbeitgeber))|"
+        r"\balv\b(?![\s-]*brutto)"
+    ),
+    "pv": (
+        r"\bpv[\s-]*(?:beitrag|beitr\b\.?|an[\s-]*anteil|anteil)|pflegevers(?:icherung)?(?:s?beitrag)?\b"
+        r"(?![\s-]*(?:brutto|pflicht|frei|zuschu))|\bpv\b(?![\s-]*(?:brutto|pflicht|tage|frei|zuschu|ag\b|-?ag-|"
+        r"arbeitgeber))"
+    ),
+    "netto": (
+        r"netto[\s-]*(?:verdienst|bez" + _U + r"ge|entgelt|lohn|gehalt|betrag)|gesamt[\s-]*netto|netto[\s-]*gesamt|"
+        r"^\s*netto\b(?![\s-]*(?:abz|be\b|jahr|auszahl|" + _U + r"berw))"
+    ),
+    "auszahlung": (
+        r"auszahlungsbetrag|auszahlbetrag|auszahlung\b(?![\s-]*(?:sdatum|stermin|datum|am\b|erfolgt|an\b|auf\b))|"
+        + _U + r"berweisung(?:sbetrag)?\b(?![\s-]*(?:sdatum|datum|auf\b|an\b|erfolgt))|\bzahlbetrag\b|"
+        r"netto[\s-]*auszahlung|auszuzahlen(?:der)?(?:\s+betrag)?"
+    ),
+}
+_MUSTER = {f: re.compile(m, re.IGNORECASE) for f, m in _MUSTER_TEXT.items()}
+# Davor darf nicht stehen (Zuschuss des Arbeitgebers, Arbeitgeberanteil, pauschale Steuer, Jahreswerte in einer Zeile)
+# (höchstens zwei Zeichen Abstand – weiter weg ist es eine andere Spalte)
+_DAVOR_NICHT = re.compile(r"(?:zuschu(?:ss|ß)|arbeitgeber|\bag[\s-]*anteil|\bag\b|pausch\w*|privat\w*)[\s.-]{0,2}"
+                          r"(?:zur|zum|f(?:ü|ue)r|an|der|die)?[\s.-]{0,2}$", re.IGNORECASE)
+_JAHR_ZEILE = re.compile(r"^\W*(?:jahr|kumul|jahres|lfd\.?\s*jahr|seit\s+jan)", re.IGNORECASE)
+_JAHR_WORT = re.compile(r"\bjahr\b|kumul|jahreswert|jahressum|jahresbetr", re.IGNORECASE)
+
+
+def _bezeichnungen(zeile: str) -> list[tuple[str, int, int]]:
+    """Gefundene Bezeichnungen einer Zeile als (Feld, Anfang, Ende), ohne Überlappungen (die längere gewinnt)."""
+    treffer: list[tuple[str, int, int]] = []
+    for feld, muster in _MUSTER.items():
+        for m in muster.finditer(zeile):
+            if m.end() <= m.start():
+                continue
+            if _DAVOR_NICHT.search(zeile[max(0, m.start() - 28):m.start()]):
+                continue
+            anfang = m.start() + (len(m.group(0)) - len(m.group(0).lstrip()))
+            treffer.append((feld, anfang, m.end()))
+    treffer.sort(key=lambda t: (t[1], -(t[2] - t[1])))
+    aus: list[tuple[str, int, int]] = []
+    ende = -1
+    for t in treffer:
+        if t[1] >= ende:
+            aus.append(t)
+            ende = t[2]
+    return aus
+
+
+def _zeilen(text: str) -> list[str]:
+    return [z.expandtabs(8).rstrip() for z in str(text or "").replace("\r", "").split("\n")]
+
+
+# ---------------------------------------------------------------- Monat
+
+MONATE = {
+    "januar": 1, "jänner": 1, "jaenner": 1, "jan": 1, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3,
+    "mrz": 3, "april": 4, "apr": 4, "mai": 5, "juni": 6, "jun": 6, "juli": 7, "jul": 7, "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9, "oktober": 10, "okt": 10, "november": 11, "nov": 11, "dezember": 12, "dez": 12,
+}
+_MNAME = (r"(?P<mname>januar|j(?:ä|ae)nner|februar|m(?:ä|ae)rz|april|mai|juni|juli|august|september|oktober|november|"
+          r"dezember|jan|feb|m(?:ä|ae)r|mrz|apr|jun|jul|aug|sept|sep|okt|nov|dez)\.?")
+_STICH = (r"(?:abrechnungs?monat|abrechnungszeitraum|abrechnungsperiode|lohnzahlungszeitraum|abr\.?[\s-]*monat|"
+          r"abrechnung|monat|periode|zeitraum|(?:gehalts|lohn|entgelt|verdienst|bez" + _U + r"ge)(?:ab)?rechnung|"
+          r"(?:bez" + _U + r"ge|besoldungs|verdienst)mitteilung|bez" + _U + r"ge)"
+          r"(?:\s+(?:f" + _U + r"r|vom|des|im)(?:\s+(?:den\s+)?monat)?)?")
+_MON_STICH_NAME = re.compile(_STICH + r"\s*[:.]?\s*" + _MNAME + r"[\s/.-]*(?P<jahr>\d{4})\b", re.IGNORECASE)
+_MON_STICH_ZAHL = re.compile(_STICH + r"\s*[:.]?\s*(?P<monat>\d{1,2})\s*[./-]\s*(?P<jahr>\d{4}|\d{2})(?![\d.])",
+                             re.IGNORECASE)
+_MON_ZEITRAUM = re.compile(
+    r"(?:zeitraum|periode|vom)\s*[:.]?\s*(?P<t>\d{1,2})\.(?P<monat>\d{1,2})\.(?P<jahr>\d{4})\s*(?:-|–|bis)\s*"
+    r"\d{1,2}\.\d{1,2}\.\d{4}", re.IGNORECASE)
+_MON_NAME = re.compile(r"(?<![a-zäöü])" + _MNAME + r"[\s/.-]*(?P<jahr>\d{4})\b", re.IGNORECASE)
+_MON_ISO = re.compile(r"(?<!\d)(?P<jahr>(?:19|20)\d{2})[-_./](?P<monat>0[1-9]|1[0-2])(?!\d)")
+_MON_ZAHL = re.compile(r"(?<![\d.])(?P<monat>0?[1-9]|1[0-2])[/.-](?P<jahr>(?:19|20)\d{2})(?![\d.])")
+_KORREKTUR = re.compile(r"korrektur|r" + _U + r"ckrechnung|nachberechnung|berichtig|storno", re.IGNORECASE)
+_SONDER = re.compile(r"sonderzahlung|einmalzahlung|urlaubsgeld|weihnachtsgeld|jahressonderzahlung|pr" + _A
+                     + r"mie|\bbonus\b|tantieme|abfindung|gratifikation", re.IGNORECASE)
+
+
+def _monat_name(name: str) -> int:
+    n = name.lower().rstrip(".").replace("ä", "ae")
+    for k, v in MONATE.items():
+        if k.replace("ä", "ae") == n:
+            return v
+    return 0
+
+
+def _monat(jahr: Any, monat: Any, heute: date | None = None) -> str:
+    try:
+        j = int(jahr)
+        m = int(monat)
+    except (TypeError, ValueError):
+        return ""
+    if j < 100:
+        j += 2000
+    obergrenze = (heute or date.today()).year + 1
+    if not (1990 <= j <= obergrenze and 1 <= m <= 12):
+        return ""
+    return f"{j:04d}-{m:02d}"
+
+
+def monat_finden(text: str, titel: str = "", datum: str = "", heute: date | None = None) -> tuple[str, str]:
+    """Abrechnungsmonat → („JJJJ-MM“, Quelle): text (mit Stichwort), titel, allgemein (erster Monat mit Jahr oben im
+    Text) oder datum (Datum des Dokuments in Paperless – unsicher). Leer, wenn nichts passt."""
+    zeilen = _zeilen(text)
+    oben = "\n".join(zeilen[:60])
+    for muster in (_MON_STICH_NAME, _MON_ZEITRAUM, _MON_STICH_ZAHL):
+        for m in muster.finditer(oben):
+            g = m.groupdict()
+            monat = _monat_name(g["mname"]) if g.get("mname") else g.get("monat")
+            wert = _monat(g.get("jahr"), monat, heute)
+            if wert:
+                return wert, "text"
+    t = str(titel or "")
+    for muster in (_MON_NAME, _MON_ISO, _MON_ZAHL):
+        m = muster.search(t)
+        if m:
+            g = m.groupdict()
+            wert = _monat(g.get("jahr"), _monat_name(g["mname"]) if g.get("mname") else g.get("monat"), heute)
+            if wert:
+                return wert, "titel"
+    for z in zeilen[:30]:
+        m = _MON_NAME.search(z)
+        if m:
+            wert = _monat(m.group("jahr"), _monat_name(m.group("mname")), heute)
+            if wert:
+                return wert, "allgemein"
+    d = str(datum or "")[:10]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+        wert = _monat(d[:4], d[5:7], heute)
+        if wert:
+            return wert, "datum"
+    return "", ""
+
+
+def art_finden(text: str, titel: str = "") -> str:
+    """regulaer, korrektur oder sonder – nur aus Titel und Kopf der Abrechnung (Posten wie „Urlaubsgeld“ in einer
+    normalen Monatsabrechnung zählen nicht)."""
+    kopf = [z for z in _zeilen(text)[:25] if re.search(r"abrechnung|bez" + _U + r"ge|verdienst", z, re.IGNORECASE)]
+    probe = " ".join([str(titel or ""), *kopf])
+    if _KORREKTUR.search(probe):
+        return "korrektur"
+    if _SONDER.search(str(titel or "")) or any(_SONDER.search(z) and re.search(r"abrechnung", z, re.IGNORECASE)
+                                                and len(betraege(z)) == 0 for z in kopf):
+        return "sonder"
+    return "regulaer"
+
+
+# ---------------------------------------------------------------- Gehaltsabrechnung
+
+def _zeile_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float]]:
+    """Weg 1: Bezeichnung und Betrag in derselben Zeile – erster Treffer von oben. Stehen nach der Bezeichnung zwei
+    Beträge und gibt es darüber eine Spalte „Jahr“/„kumuliert“, ist der letzte der Jahreswert."""
+    werte: dict[str, float] = {}
+    jahr: dict[str, float] = {}
+    for i, zeile in enumerate(zeilen):
+        treffer = _bezeichnungen(zeile)
+        if not treffer:
+            continue
+        bt = betraege(zeile)
+        if not bt:
+            continue
+        for nr, (feld, _anfang, ende) in enumerate(treffer):
+            if feld in werte:
+                continue
+            naechste = treffer[nr + 1][1] if nr + 1 < len(treffer) else len(zeile) + 1
+            danach = [b for b in bt if b[0] >= ende and b[0] < naechste]
+            if not danach:
+                continue
+            if _JAHR_ZEILE.match(zeile) or _JAHR_WORT.search(zeile[:max(0, treffer[0][1])]):
+                jahr.setdefault(feld, danach[-1][2])
+                continue
+            werte[feld] = danach[0][2]
+            if len(danach) >= 2 and any(_JAHR_WORT.search(z) for z in zeilen[max(0, i - 8):i]):
+                jahr.setdefault(feld, danach[-1][2])
+    return werte, jahr
+
+
+def _zuordnen(koepfe: list[tuple[str, int, int]], bt: list[tuple[int, int, float]]) -> dict[str, float]:
+    """Beträge den Spalten zuordnen: kleinster Abstand der Mitten, jede Spalte und jeder Betrag nur einmal."""
+    paare = []
+    for k_nr, (_f, a, e) in enumerate(koepfe):
+        km = (a + e) / 2
+        for b_nr, (ba, be, _w) in enumerate(bt):
+            bm = (ba + be) / 2
+            ueberlapp = ba <= e + 1 and be >= a - 1
+            grenze = max(e - a, be - ba) / 2 + 4
+            abstand = abs(km - bm)
+            if ueberlapp or abstand <= grenze:
+                paare.append((abstand, k_nr, b_nr))
+    paare.sort()
+    aus: dict[str, float] = {}
+    k_frei = set(range(len(koepfe)))
+    b_frei = set(range(len(bt)))
+    for _d, k_nr, b_nr in paare:
+        if k_nr in k_frei and b_nr in b_frei:
+            k_frei.discard(k_nr)
+            b_frei.discard(b_nr)
+            aus.setdefault(koepfe[k_nr][0], bt[b_nr][2])
+    return aus
+
+
+def _spalten_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float]]:
+    """Weg 2: Kopfzeile mit Bezeichnungen, Beträge in den Zeilen darunter."""
+    werte: dict[str, float] = {}
+    jahr: dict[str, float] = {}
+    for i, zeile in enumerate(zeilen):
+        koepfe = _bezeichnungen(zeile)
+        if not koepfe or betraege(zeile):
+            continue
+        monat_da = False
+        for j in range(i + 1, min(i + 5, len(zeilen))):
+            z = zeilen[j]
+            if not z.strip():
+                continue
+            if len(_bezeichnungen(z)) >= 2 and not betraege(z):
+                break  # nächste Kopfzeile
+            b = betraege(z)
+            if not b:
+                if monat_da:
+                    break
+                continue
+            if len(koepfe) == 1 and (len(b) != 1 or z.strip() != z[b[0][0]:b[0][1]].strip()):
+                break  # eine Bezeichnung allein: nur, wenn darunter genau der Betrag steht
+            vor_erstem = z[:b[0][0]]
+            ist_jahr = bool(_JAHR_ZEILE.match(z) or _JAHR_WORT.search(vor_erstem))
+            zuordnung = _zuordnen(koepfe, b)
+            ziel = jahr if ist_jahr else werte
+            for feld, wert in zuordnung.items():
+                if ist_jahr or not monat_da:
+                    ziel.setdefault(feld, wert)
+            if not ist_jahr:
+                if monat_da:
+                    break
+                monat_da = True
+    return werte, jahr
+
+
+def abrechnung_lesen(text: str, titel: str = "", datum: str = "", heute: date | None = None) -> dict[str, Any]:
+    """Werte einer Gehaltsabrechnung: werte (Monat), jahr (Jahreswerte, soweit gedruckt), quelle je Feld (zeile oder
+    spalte), monat mit monat_quelle, art (regulaer, korrektur, sonder) und leer (kein Text – z. B. Scan ohne
+    Texterkennung)."""
+    zeilen = _zeilen(text)
+    leer = not any(z.strip() for z in zeilen)
+    z_werte, z_jahr = _zeile_holen(zeilen)
+    s_werte, s_jahr = _spalten_holen(zeilen)
+    werte: dict[str, float] = {}
+    quelle: dict[str, str] = {}
+    for feld in FELDER:
+        if feld in z_werte:
+            werte[feld], quelle[feld] = z_werte[feld], "zeile"
+        elif feld in s_werte:
+            werte[feld], quelle[feld] = s_werte[feld], "spalte"
+    jahr = {f: v for f, v in {**s_jahr, **z_jahr}.items() if f in FELDER}
+    # Abzüge ohne Vorzeichen (manche Programme drucken sie mit Minus)
+    for feld in ("lohnsteuer", "soli", "kirchensteuer", "kv", "rv", "av", "pv"):
+        if feld in werte:
+            werte[feld] = abs(werte[feld])
+        if feld in jahr:
+            jahr[feld] = abs(jahr[feld])
+    _plausibel(werte, quelle)
+    monat, monat_quelle = monat_finden(text, titel, datum, heute)
+    return {"werte": werte, "jahr": jahr, "quelle": quelle, "monat": monat, "monat_quelle": monat_quelle,
+            "art": art_finden(text, titel), "leer": leer}
+
+
+def _plausibel(werte: dict[str, float], quelle: dict[str, str]) -> None:
+    """Offensichtlich Falsches verwerfen: Abzüge größer als das Brutto, Netto größer als das Brutto."""
+    brutto = werte.get("brutto") or werte.get("steuer_brutto")
+    if not brutto or brutto <= 0:
+        return
+    for feld in ("lohnsteuer", "soli", "kirchensteuer", "kv", "rv", "av", "pv"):
+        if feld in werte and werte[feld] > brutto:
+            werte.pop(feld)
+            quelle.pop(feld, None)
+    for feld in ("netto", "auszahlung"):
+        if feld in werte and werte[feld] > brutto * 1.5:
+            werte.pop(feld)
+            quelle.pop(feld, None)
+
+
+# ---------------------------------------------------------------- Lohnsteuerbescheinigung
+
+_LSTB_MUSTER = {
+    "brutto": re.compile(r"bruttoarbeitslohn", re.IGNORECASE),
+    "lohnsteuer": re.compile(r"einbehaltene\s+lohnsteuer\s+von\s+3\b", re.IGNORECASE),
+    "soli": re.compile(r"einbehaltener\s+solidarit\w*\s+von\s+3\b", re.IGNORECASE),
+    "kirchensteuer": re.compile(r"einbehaltene\s+kirchensteuer\s+des\s+arbeitnehmers\s+von\s+3\b", re.IGNORECASE),
+    "kirchensteuer_ehegatte": re.compile(r"einbehaltene\s+kirchensteuer\s+des\s+ehegatten", re.IGNORECASE),
+    "rv": re.compile(r"arbeitnehmer[\s-]*(?:anteil)?[\s-]*(?:a\)\s*)?zur\s+gesetzlichen\s+rentenvers|"
+                     r"^\s*23\.?\s.*rentenvers", re.IGNORECASE),
+    "kv": re.compile(r"arbeitnehmerbeitr" + _A + r"ge\s+zur\s+gesetzlichen\s+krankenvers", re.IGNORECASE),
+    "pv": re.compile(r"arbeitnehmerbeitr" + _A + r"ge\s+zur\s+sozialen\s+pflegevers", re.IGNORECASE),
+    "av": re.compile(r"arbeitnehmerbeitr" + _A + r"ge\s+zur\s+arbeitslosenvers", re.IGNORECASE),
+}
+_LSTB_ZEITRAUM = re.compile(r"(?:bescheinigungszeitraum|zeitraum|vom)\D{0,40}?(?P<t1>\d{1,2})\.(?P<m1>\d{1,2})\.?"
+                            r"(?P<j1>\d{4})?\s*(?:-|–|bis)\s*(?P<t2>\d{1,2})\.(?P<m2>\d{1,2})\.(?P<j2>\d{4})",
+                            re.IGNORECASE)
+_LSTB_JAHR = re.compile(r"lohnsteuerbescheinigung\D{0,20}?(?P<jahr>(?:19|20)\d{2})\b|"
+                        r"\bf" + _U + r"r\s+(?:das\s+(?:kalender)?jahr\s+)?(?P<jahr2>(?:19|20)\d{2})\b", re.IGNORECASE)
+_NEUE_NUMMER = re.compile(r"^\s*\d{1,2}[a-c]?\.\s")
+
+
+def _lstb_betrag(zeile: str) -> float | None:
+    b = betraege(zeile)
+    if b:
+        return abs(b[-1][2])
+    m = _EURO_CENT_ENDE.search(zeile)
+    if m:
+        return float(m.group("ganz").replace(".", "") + "." + m.group("ct"))
+    return None
+
+
+def lstb_lesen(text: str, titel: str = "", datum: str = "", heute: date | None = None) -> dict[str, Any]:
+    """Werte einer Lohnsteuerbescheinigung (Zeilen 3–7, 23a, 25–27 des amtlichen Musters) und das Jahr."""
+    zeilen = _zeilen(text)
+    werte: dict[str, float] = {}
+    for feld, muster in _LSTB_MUSTER.items():
+        for i, zeile in enumerate(zeilen):
+            m = muster.search(zeile)
+            if not m:
+                # über zwei Zeilen umbrochen
+                if i + 1 < len(zeilen) and muster.search(zeile + " " + zeilen[i + 1].strip()) \
+                        and not muster.search(zeilen[i + 1]):
+                    wert = _lstb_betrag(zeilen[i + 1]) or _lstb_betrag(zeile)
+                    if wert is not None:
+                        werte.setdefault(feld, wert)
+                        break
+                continue
+            wert = _lstb_betrag(zeile[m.end():])
+            if wert is None and i + 1 < len(zeilen) and not _NEUE_NUMMER.match(zeilen[i + 1]):
+                wert = _lstb_betrag(zeilen[i + 1])
+            if wert is not None:
+                werte.setdefault(feld, wert)
+                break
+    if "kirchensteuer_ehegatte" in werte:
+        werte["kirchensteuer"] = round(werte.get("kirchensteuer", 0.0) + werte.pop("kirchensteuer_ehegatte"), 2)
+    jahr, quelle, von, bis = _lstb_jahr(zeilen, titel, datum, heute)
+    return {"werte": werte, "jahr": jahr, "jahr_quelle": quelle, "von": von, "bis": bis,
+            "leer": not any(z.strip() for z in zeilen)}
+
+
+def _lstb_jahr(zeilen: list[str], titel: str, datum: str, heute: date | None) -> tuple[int | None, str, str, str]:
+    grenze = (heute or date.today()).year
+    text = "\n".join(zeilen[:80])
+    m = _LSTB_ZEITRAUM.search(text)
+    if m:
+        j = int(m.group("j2"))
+        if 1990 <= j <= grenze:
+            von = f"{int(m.group('m1')):02d}-{int(m.group('t1')):02d}"
+            bis = f"{int(m.group('m2')):02d}-{int(m.group('t2')):02d}"
+            return j, "text", von, bis
+    for quelle_text, name in ((titel or "", "titel"), (text, "text")):
+        for m2 in _LSTB_JAHR.finditer(quelle_text):
+            j = int(m2.group("jahr") or m2.group("jahr2"))
+            if 1990 <= j <= grenze:
+                return j, name, "", ""
+        if name == "titel":
+            m3 = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", quelle_text)
+            if m3 and 1990 <= int(m3.group(1)) <= grenze:
+                return int(m3.group(1)), "titel", "", ""
+    d = str(datum or "")[:4]
+    if d.isdigit() and 1990 < int(d) <= grenze + 1:
+        return int(d) - 1, "datum", "", ""  # meist im Februar des Folgejahres ausgestellt
+    return None, "", "", ""
+
+
+# ---------------------------------------------------------------- Art des Dokuments
+
+def norm(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip().lower())
+
+
+def typ_art(name: Any, weitere: list[str] | None = None, weitere_lstb: list[str] | None = None) -> str:
+    """„lstb“, „abrechnung“ oder „“ nach dem Namen des Dokumenttyps in Paperless."""
+    n = norm(name)
+    if not n:
+        return ""
+    if any(norm(x) == n for x in weitere_lstb or []) or any(w in n for w in TYPEN_LSTB):
+        return "lstb"
+    if any(norm(x) == n for x in weitere or []) or any(w in n for w in TYPEN_ABRECHNUNG) \
+            or n in TYPEN_ABRECHNUNG_GENAU:
+        return "abrechnung"
+    return ""
+
+
+def titel_art(titel: Any) -> str:
+    t = norm(titel)
+    if any(w in t for w in TYPEN_LSTB):
+        return "lstb"
+    if any(w in t for w in TYPEN_ABRECHNUNG):
+        return "abrechnung"
+    return ""
+
+
+# ---------------------------------------------------------------- Diagnose
+
+_SCHLUESSEL = re.compile(
+    r"brutto|netto|steuer|soli|kist|kirchen|\bkv\b|\brv\b|\bav\b|\bpv\b|kranken|renten|arbeitslos|pflege|beitr|"
+    r"auszahl|" + _U + r"berweis|zahlbetrag|abz" + _U + r"ge|gesamt|jahr|kumul|monat|abrechnung|zeitraum|periode",
+    re.IGNORECASE)
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,8}", re.IGNORECASE)
+
+
+_ERLAUBT = {
+    "lfd", "laufend", "laufender", "gesetzliche", "gesetzl", "summe", "betrag", "beträge", "anteil", "an", "ag",
+    "eur", "euro", "verdienst", "entgelt", "lohn", "gehalt", "zuschlag", "steuerfrei", "pflichtig", "sv", "st", "lst",
+    "kv", "rv", "av", "pv", "alv", "vwl", "bav", "umlage", "zusatzbeitrag", "sachbezug", "abzug", "abzüge", "bezüge",
+    "einbehalten", "kirchensteuer", "zur", "zum", "der", "die", "und", "für", "von", "bis", "ev", "rk", "rv-an",
+    "kv-an", "pv-an", "av-an", "bezeichnung", "menge", "faktor", "prozent", "std", "stunden", "tage", "lohnart",
+}
+
+
+def maskiert(text: str, max_zeilen: int = 80) -> list[str]:
+    """Aufbau einer Abrechnung ohne Inhalt – für die Diagnose: nur Zeilen mit Stichwörtern; Ziffern werden 9, andere
+    Wörter als die bekannten Bezeichnungen werden x (Namen, Adressen, Firmen), IBAN fällt weg. So lassen sich
+    Bezeichnungen und Spalten prüfen, ohne Beträge oder Namen zu sehen."""
+    aus = []
+    for z in _zeilen(text):
+        if not (_SCHLUESSEL.search(z) or betraege(z)):
+            continue
+        z = _IBAN.sub("[IBAN]", z)
+        teile = []
+        for wort in re.split(r"(\s+)", z):
+            if not wort or wort.isspace():
+                teile.append(wort)
+            elif re.search(r"[A-Za-zÄÖÜäöüß]", wort) and not (
+                    _SCHLUESSEL.search(wort) or wort.lower().strip(".:-/()*,") in _ERLAUBT):
+                teile.append(re.sub(r"[A-Za-zÄÖÜäöüß]", "x", re.sub(r"\d", "9", wort)))
+            else:
+                teile.append(re.sub(r"\d", "9", wort))
+        aus.append("".join(teile)[:200])
+        if len(aus) >= max_zeilen:
+            break
+    return aus

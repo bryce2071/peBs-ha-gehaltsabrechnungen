@@ -1,0 +1,193 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Gehaltsabrechnungen",
+        "description": "Liest Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus Paperless-ngx (Zugang der Paperless-ngx-Integration) und prüft sie auf Vollständigkeit – mit Jahressummen und Abgleich mit peBs Kontoauszüge. Hochgeladen wird über den peBs Assistenten. Alles Weitere in der Karte."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Ist schon eingerichtet."
+    }
+  },
+  "services": {
+    "daten": {
+      "name": "Daten lesen",
+      "description": "Alles für die Karte: Liste je Monat, Vollständigkeit, Jahressummen, Abgleiche (nur Antwort).",
+      "fields": {}
+    },
+    "aktualisieren": {
+      "name": "Aktualisieren",
+      "description": "Paperless und Kontoauszüge jetzt neu lesen und neu auswerten.",
+      "fields": {}
+    },
+    "korrektur": {
+      "name": "Abrechnung korrigieren",
+      "description": "Monat, Art oder Beträge eines Dokuments von Hand setzen (gilt statt des Gelesenen).",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless-Kennung",
+          "description": "Kennung des Dokuments in Paperless."
+        },
+        "monat": {
+          "name": "Monat",
+          "description": "Abrechnungsmonat JJJJ-MM (leer = wieder lesen)."
+        },
+        "art": {
+          "name": "Art",
+          "description": "Monatsabrechnung, Sonderzahlung (zählt dazu), Korrektur (ersetzt den Monat) oder zählt nicht."
+        },
+        "werte": {
+          "name": "Beträge",
+          "description": "Feld → Betrag, z. B. brutto, netto, auszahlung, lohnsteuer, kv. Leer = wieder lesen."
+        },
+        "leeren": {
+          "name": "Leere Felder entfernen",
+          "description": "Leere Beträge bedeuten „gibt es nicht“ statt „wieder lesen“."
+        },
+        "arbeitgeber": {
+          "name": "Arbeitgeber",
+          "description": "Kennung des Arbeitgebers, wenn der Korrespondent in Paperless fehlt oder falsch ist."
+        },
+        "jahr": {
+          "name": "Jahr",
+          "description": "Jahr einer Lohnsteuerbescheinigung."
+        },
+        "zuruecksetzen": {
+          "name": "Zurücksetzen",
+          "description": "Alle Korrekturen dieses Dokuments entfernen."
+        }
+      }
+    },
+    "arbeitgeber": {
+      "name": "Arbeitgeber einstellen",
+      "description": "Name, Person, Beginn und Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Monate ohne Abrechnung.",
+      "fields": {
+        "key": {
+          "name": "Kennung",
+          "description": "Kennung des Arbeitgebers (aus der Karte)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Anzeigename (leer = Name aus Paperless)."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Für wen (z. B. bei zwei Gehältern im Haushalt)."
+        },
+        "beginn": {
+          "name": "Beginn",
+          "description": "Erster Monat JJJJ-MM (leer = erste Abrechnung)."
+        },
+        "ende": {
+          "name": "Ende",
+          "description": "Letzter Monat JJJJ-MM (leer = läuft noch)."
+        },
+        "aus": {
+          "name": "Ausblenden",
+          "description": "Nicht prüfen und nicht in den Summen."
+        },
+        "suchwort": {
+          "name": "Suchwort fürs Konto",
+          "description": "Damit werden die Gutschriften in peBs Kontoauszüge gesucht."
+        },
+        "zahlung": {
+          "name": "Zahltag",
+          "description": "ende = Gehalt zum Monatsende bzw. danach, voraus = im Voraus (z. B. Beamte)."
+        },
+        "gleich": {
+          "name": "Zusammenfassen mit",
+          "description": "Kennung eines anderen Arbeitgebers (gleiche Firma, anders geschrieben)."
+        },
+        "weiter": {
+          "name": "Läuft weiter",
+          "description": "Nicht als beendet vermuten, auch wenn länger nichts kam."
+        },
+        "ohne_dazu": {
+          "name": "Monat ohne Abrechnung",
+          "description": "Diesen Monat nicht erwarten (JJJJ-MM)."
+        },
+        "ohne_weg": {
+          "name": "Monat wieder erwarten",
+          "description": "JJJJ-MM wieder erwarten."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Nur Administratoren, Abgleich mit dem Konto, weitere Dokumenttypen, prüfen ab Jahr.",
+      "fields": {
+        "nur_admins": {
+          "name": "Nur Administratoren",
+          "description": "Nur Administratoren dürfen die Daten sehen und ändern (Standard)."
+        },
+        "konto": {
+          "name": "Abgleich mit dem Konto",
+          "description": "Gutschriften aus peBs Kontoauszüge mit den Abrechnungen vergleichen."
+        },
+        "typen": {
+          "name": "Weitere Dokumenttypen",
+          "description": "Namen von Dokumenttypen in Paperless, die auch Gehaltsabrechnungen sind (mit Komma getrennt)."
+        },
+        "typen_lstb": {
+          "name": "Weitere Typen für Bescheinigungen",
+          "description": "Namen von Dokumenttypen, die Lohnsteuerbescheinigungen sind."
+        },
+        "pruefen_ab": {
+          "name": "Prüfen ab",
+          "description": "Fehlende Monate erst ab diesem Jahr melden (leer = ab der ersten Abrechnung)."
+        }
+      }
+    },
+    "diagnose": {
+      "name": "Diagnose",
+      "description": "Nur Anzahlen: gefundene Dokumente, erkannte Felder, Monate, Abgleiche. Mit layout den Aufbau einer Abrechnung ohne Inhalt.",
+      "fields": {
+        "layout": {
+          "name": "Aufbau zeigen",
+          "description": "neueste, wenigste (am schlechtesten gelesen) oder eine Paperless-Kennung – Ziffern und Namen unkenntlich."
+        },
+        "lstb": {
+          "name": "Lohnsteuerbescheinigung",
+          "description": "Aufbau einer Lohnsteuerbescheinigung statt einer Abrechnung."
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "Für den Assistenten: offen",
+      "description": "Fehlende Abrechnungen und Unklares für „Zu entscheiden“ im peBs Assistent.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Mit Verworfenem",
+          "description": "Auch Monate ohne Abrechnung und nicht gezählte Dokumente (zum Wiederherstellen)."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Für den Assistenten: entscheiden",
+      "description": "Antwort auf einen Knopf unter „Zu entscheiden“.",
+      "fields": {
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "fehlt oder pruefen."
+        },
+        "id": {
+          "name": "Eintrag",
+          "description": "Kennung des Eintrags."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "Kennung des Knopfs."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Eingaben aus dem Formular."
+        },
+        "trotzdem": {
+          "name": "Trotzdem",
+          "description": "Nach einer Rückfrage trotzdem ausführen."
+        }
+      }
+    }
+  }
+}

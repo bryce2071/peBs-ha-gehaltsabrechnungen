@@ -1,0 +1,106 @@
+"""Konstanten von peBs Gehaltsabrechnungen."""
+
+from __future__ import annotations
+
+DOMAIN = "pebs_gehaltsabrechnungen"
+NAME = "peBs Gehaltsabrechnungen"
+VERSION = "1.0.0"
+REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
+
+SPEICHER_VERSION = 1
+SPEICHER_SCHLUESSEL = DOMAIN
+# Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: erhöhen – dann wird jedes Dokument neu gelesen
+LESER_VERSION = 1
+
+STATIC_URL = f"/{DOMAIN}_dateien"
+KARTE_DATEI = "pebs-gehaltsabrechnungen-karte.js"
+KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
+KARTE_TYP = "custom:pebs-gehaltsabrechnungen-karte"
+SIGNAL_NEU = f"{DOMAIN}_neu"
+WS_ORT = f"{DOMAIN}/ort"
+WS_ABO = f"{DOMAIN}/abonnieren"
+
+# Quellen
+PAPERLESS_DOMAIN = "paperless_ngx"  # Zugang (Adresse, Token) aus der Paperless-ngx-Integration – kein eigener
+PAPERLESS_SEITE = 100
+PAPERLESS_MAX = 3000  # so viele Dokumente höchstens
+TEXT_MAX = 60000  # Zeichen Text je Dokument
+NEU_LESEN_JE_LAUF = 60  # so viele Dokumente werden je Lauf (neu) gelesen – der Rest beim nächsten
+KONTO_DOMAIN = "pebs_kontoauszuege"
+KONTO_DIENST = "buchungen"
+KONTO_SIGNAL = "pebs_kontoauszuege_neu"
+KONTO_EREIGNIS = "pebs_kontoauszuege_import"
+KONTO_SEITE = 1000
+KONTO_SEITEN_MAX = 5
+ASSISTENT_DOMAIN = "pebs_assistent"
+ASSISTENT_SIGNAL = "pebs_assistent_neu"  # neue Auswertung im Assistenten (z. B. eine hochgeladene Abrechnung)
+ZEITLIMIT_S = 60
+
+# Takt
+START_VERZOEGERUNG_S = 120
+INTERVALL_MIN = 60
+NACHLAUF_S = 90  # nach einem Signal (Assistent, Kontoauszüge) so lange sammeln, dann neu lesen
+
+# Dokumenttypen in Paperless: Name enthält eines der Wörter (Groß-/Kleinschreibung egal) – die Lohnsteuerbescheinigung
+# wird zuerst geprüft („Lohnsteuer…“ enthält „lohn“). Allgemeine Namen wie „Gehalt“ zählen nur, wenn sie genau so heißen
+# (nicht „Gehaltsumwandlung“). Weitere Namen in den Einstellungen der Karte.
+TYPEN_LSTB = ("lohnsteuerbescheinigung", "lohnsteuer-bescheinigung", "lohnsteuerkarte")
+TYPEN_ABRECHNUNG = (
+    "gehaltsabrechnung", "lohnabrechnung", "entgeltabrechnung", "verdienstabrechnung", "bezügeabrechnung",
+    "bezuegeabrechnung", "gehaltsnachweis", "lohnnachweis", "entgeltnachweis", "verdienstnachweis", "lohnzettel",
+    "gehaltszettel", "bezügemitteilung", "bezuegemitteilung", "besoldungsmitteilung", "besoldungsabrechnung",
+    "brutto/netto", "brutto-netto", "lohn- und gehaltsabrechnung", "lohn-/gehaltsabrechnung",
+)
+TYPEN_ABRECHNUNG_GENAU = ("gehalt", "lohn", "gehälter", "gehaelter", "lohn & gehalt", "lohn und gehalt",
+                          "gehalt & lohn", "gehalt und lohn", "lohn/gehalt", "gehalt/lohn", "bezüge", "bezuege",
+                          "besoldung", "entgelt", "verdienst")
+# Titelsuche zusätzlich zu den Dokumenttypen (für Dokumente ohne oder mit anderem Typ)
+TITEL_SUCHE = ("Gehaltsabrechnung", "Lohnabrechnung", "Entgeltabrechnung", "Verdienstabrechnung",
+               "Lohnsteuerbescheinigung")
+
+# Prüfen
+NACHFRIST_TAGE = 20  # so lange nach Monatsende gilt eine fehlende Abrechnung als „kommt noch“
+ENDE_NACH_MONATEN = 3  # so viele fällige Monate ohne Abrechnung (und ohne Gutschrift) → vermutlich beendet
+TOLERANZ_EUR = 1.0  # Abweichungen bis hierhin gelten als gleich (Rundung)
+LSTB_AB_TAG = (3, 1)  # ab 1. März des Folgejahres wird die Lohnsteuerbescheinigung erwartet
+
+# Felder einer Abrechnung (Reihenfolge = Anzeige)
+FELDER = ("brutto", "steuer_brutto", "lohnsteuer", "soli", "kirchensteuer", "kv", "rv", "av", "pv", "netto",
+          "auszahlung")
+FELD_NAMEN = {
+    "brutto": "Gesamt-Brutto", "steuer_brutto": "Steuer-Brutto", "lohnsteuer": "Lohnsteuer",
+    "soli": "Solidaritätszuschlag", "kirchensteuer": "Kirchensteuer", "kv": "Krankenversicherung",
+    "rv": "Rentenversicherung", "av": "Arbeitslosenversicherung", "pv": "Pflegeversicherung", "netto": "Netto",
+    "auszahlung": "Auszahlung",
+}
+STEUER_FELDER = ("lohnsteuer", "soli", "kirchensteuer")
+SV_FELDER = ("kv", "rv", "av", "pv")
+# Lohnsteuerbescheinigung: Zeile → Feld der Abrechnung, mit dem verglichen wird
+LSTB_FELDER = ("brutto", "lohnsteuer", "soli", "kirchensteuer", "rv", "kv", "pv", "av")
+LSTB_NAMEN = {
+    "brutto": "3. Bruttoarbeitslohn", "lohnsteuer": "4. Lohnsteuer", "soli": "5. Solidaritätszuschlag",
+    "kirchensteuer": "6./7. Kirchensteuer", "rv": "23. Rentenversicherung (Arbeitnehmeranteil)",
+    "kv": "25. Krankenversicherung", "pv": "26. Pflegeversicherung", "av": "27. Arbeitslosenversicherung",
+}
+
+ARTEN = ("regulaer", "sonder", "korrektur", "ignorieren")
+ART_NAMEN = {"regulaer": "Monatsabrechnung", "sonder": "Sonderzahlung (zählt zusätzlich)",
+             "korrektur": "Korrektur (ersetzt den Monat)", "ignorieren": "zählt nicht"}
+
+# Grenzen
+MAX_ARBEITGEBER = 30
+MAX_KORREKTUREN = 2000
+MAX_TEXT = 120
+MAX_TYPEN = 20
+
+DIENSTE = (
+    "daten",
+    "aktualisieren",
+    "korrektur",
+    "arbeitgeber",
+    "einstellungen",
+    "diagnose",
+    "assistent_offen",
+    "assistent_entscheiden",
+)
+NUR_ANTWORT = ("daten", "diagnose", "assistent_offen")

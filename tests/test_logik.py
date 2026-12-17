@@ -1,0 +1,270 @@
+"""Auswerten: Vollständigkeit, Mehrfaches im Monat, Konto, Lohnsteuerbescheinigung, Jahreswerte, Entscheidungen."""
+
+from datetime import date
+
+from conftest import abrechnung, bescheinigung, gutschrift
+
+from custom_components.pebs_gehaltsabrechnungen import logik
+
+HEUTE = date(2026, 12, 17)
+AG = "musterfirma"
+
+
+def sp_leer():
+    return logik.speicher_sauber({})
+
+
+def zeile(erg, monat, ag=AG):
+    return next(z for z in erg["zeilen"] if z["ag"] == ag and z["monat"] == monat)
+
+
+def eintrag(erg, gruppe, eid):
+    g = next(x for x in erg["entscheidungen"] if x["key"] == gruppe)
+    return next((e for e in g["eintraege"] if e["id"] == eid), None)
+
+
+def jahr_2025(brutto=4000.0, netto=2700.0):
+    return [abrechnung(100 + m, f"2025-{m:02d}", brutto=brutto, netto=netto) for m in range(1, 13)]
+
+
+def test_vollstaendiges_jahr_mit_bescheinigung():
+    docs = jahr_2025()
+    s = sum(d["werte"]["lohnsteuer"] for d in docs)
+    docs.append(bescheinigung(900, 2025, {"brutto": 48000.0, "lohnsteuer": round(s, 2), "kv": 12 * 342.0}))
+    erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
+    summe = erg["summen"][AG]["2025"]
+    assert summe["monate"] == 12 and summe["fehlt"] == 0
+    assert summe["werte"]["brutto"] == 48000.0 and summe["werte"]["netto"] == 32400.0
+    assert summe["werte"]["steuern"] == round(s + 12 * 40.0, 2)
+    assert summe["lstb"]["status"] == "passt"
+    assert erg["gesamt"]["2025"]["werte"]["brutto"] == 48000.0
+    # 2026: keine Abrechnung mehr → seit Januar nichts: vermutlich beendet (statt elf fehlender Monate)
+    assert erg["arbeitgeber"][0]["ende_vermutet"] == "2025-12"
+    assert eintrag(erg, "pruefen", f"e:{AG}") is not None
+    assert erg["offen"]["fehlt"] == 0
+
+
+def test_fehlender_monat_und_nachfrist():
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 12) if m != 3]
+    erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
+    assert zeile(erg, "2026-03")["status"] == "fehlt"
+    assert zeile(erg, "2026-12")["status"] == "kommt"  # Dezember ist noch nicht fällig
+    assert erg["summen"][AG]["2026"]["fehlt"] == 1 and erg["offen"]["fehlt"] == 1
+    e = eintrag(erg, "fehlt", f"f:{AG}:2026-03")
+    assert e and e["aktionen"][0]["art"] == "hochladen"
+    sp = sp_leer()
+    assert logik.entscheiden(sp, erg, "fehlt", e["id"], "ohne", {}, "z")["ok"]
+    erg2 = logik.auswerten(docs, sp, None, HEUTE)
+    assert zeile(erg2, "2026-03")["status"] == "ohne" and erg2["offen"]["fehlt"] == 0
+    verworfen = next(x for x in erg2["entscheidungen"] if x["key"] == "fehlt")["verworfen"]
+    assert verworfen[0]["id"] == f"f:{AG}:2026-03"
+    assert logik.entscheiden(sp, erg2, "fehlt", e["id"], "wiederherstellen", {}, "z")["ok"]
+    assert zeile(logik.auswerten(docs, sp, None, HEUTE), "2026-03")["status"] == "fehlt"
+
+
+def test_beginn_und_ende_von_hand():
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(4, 12)]
+    sp = sp_leer()
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "beginn": "2026-01", "ende": "2026-10"})["ok"]
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert [zeile(erg, f"2026-{m:02d}")["status"] for m in (1, 2, 3)] == ["fehlt"] * 3
+    assert zeile(erg, "2026-11")["status"] == "da"  # trotz Ende da – zählt mit
+    assert not [z for z in erg["zeilen"] if z["monat"] == "2026-12"]
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "beginn": "2026-11", "ende": "2026-02"})["ok"] is False
+
+
+def test_doppelt_korrektur_und_mehrdeutig():
+    gleich = [abrechnung(1, "2026-01"), abrechnung(2, "2026-01", hinzugefuegt="2026-02-03")]
+    erg = logik.auswerten(gleich, sp_leer(), None, HEUTE)
+    z = zeile(erg, "2026-01")
+    assert z["werte"]["brutto"] == 4000.0 and z["zustand"] == ""
+    assert [d.get("zaehlt", False) for d in z["dokumente"]] == [False, True]
+    assert "doppelt" in z["dokumente"][0]["grund"]
+
+    korrektur = [abrechnung(1, "2026-01"), abrechnung(2, "2026-01", brutto=4100.0, art="korrektur")]
+    z = zeile(logik.auswerten(korrektur, sp_leer(), None, HEUTE), "2026-01")
+    assert z["werte"]["brutto"] == 4100.0 and z["zustand"] == ""
+
+    sonder = [abrechnung(1, "2026-11"), abrechnung(2, "2026-11", brutto=1500.0, netto=800.0, art="sonder")]
+    z = zeile(logik.auswerten(sonder, sp_leer(), None, HEUTE), "2026-11")
+    assert z["werte"]["brutto"] == 5500.0
+
+    zwei = [abrechnung(1, "2026-01", hinzugefuegt="2026-01-29"),
+            abrechnung(2, "2026-01", brutto=1200.0, netto=700.0, hinzugefuegt="2026-02-10")]
+    sp = sp_leer()
+    erg = logik.auswerten(zwei, sp, None, HEUTE)
+    z = zeile(erg, "2026-01")
+    assert z["zustand"] == "mehrdeutig" and z["werte"]["brutto"] == 1200.0
+    e = eintrag(erg, "pruefen", f"m:{AG}:2026-01")
+    assert e and {a["key"] for a in e["aktionen"]} == {"korrektur", "sonder"}
+    assert logik.entscheiden(sp, erg, "pruefen", e["id"], "sonder", {}, "z")["ok"]
+    erg2 = logik.auswerten(zwei, sp, None, HEUTE)
+    assert zeile(erg2, "2026-01")["werte"]["brutto"] == 5200.0 and eintrag(erg2, "pruefen", e["id"]) is None
+
+
+def test_konto_passt_weicht_ab_und_gutschrift_ohne_abrechnung():
+    docs = [abrechnung(m, f"2026-{m:02d}", netto=2700.0) for m in range(1, 12) if m != 5]
+    docs[1]["werte"]["auszahlung"] = 2650.0  # Februar: Auszahlung kleiner als Netto
+    gut = [gutschrift(f"g{m}", f"2026-{m:02d}-28", 2700.0) for m in range(1, 12) if m not in (2, 7)]
+    gut += [gutschrift("g2", "2026-02-27", 2650.0), gutschrift("g7", "2026-07-30", 2950.0)]
+    konto = {"da": True, "je_ag": {AG: gut}}
+    sp = sp_leer()
+    erg = logik.auswerten(docs, sp, konto, HEUTE)
+    assert zeile(erg, "2026-01")["konto"]["status"] == "ok"
+    assert zeile(erg, "2026-02")["konto"]["status"] == "ok"  # Auszahlung zählt vor Netto
+    k7 = zeile(erg, "2026-07")["konto"]
+    assert k7["status"] == "abweichung" and k7["diff"] == 250.0
+    z5 = zeile(erg, "2026-05")
+    assert z5["status"] == "fehlt" and z5["konto"]["status"] == "gutschrift"
+    assert "Gutschrift" in eintrag(erg, "fehlt", f"f:{AG}:2026-05")["hinweis"]
+    e = eintrag(erg, "pruefen", f"k:{AG}:2026-07")
+    assert logik.entscheiden(sp, erg, "pruefen", e["id"], "passt", {}, "z")["ok"]
+    erg2 = logik.auswerten(docs, sp, konto, HEUTE)
+    assert zeile(erg2, "2026-07")["konto"]["status"] == "quittiert" and eintrag(erg2, "pruefen", e["id"]) is None
+    assert erg["konto"]["gutschriften"] == 11 and erg["konto"]["zugeordnet"] == 9
+
+
+def test_gutschrift_verhindert_vermutetes_ende():
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 9)]
+    heute = date(2026, 12, 21)
+    erg = logik.auswerten(docs, sp_leer(), None, heute)
+    assert erg["arbeitgeber"][0]["ende_vermutet"] == "2026-08"
+    assert not [z for z in erg["zeilen"] if z["monat"] > "2026-08"]
+    gut = [gutschrift(f"g{m}", f"2026-{m:02d}-28", 2700.0) for m in range(1, 12)]
+    erg2 = logik.auswerten(docs, sp_leer(), {"da": True, "je_ag": {AG: gut}}, heute)
+    assert erg2["arbeitgeber"][0]["ende_vermutet"] == ""
+    assert [zeile(erg2, f"2026-{m}")["status"] for m in ("09", "10", "11")] == ["fehlt"] * 3
+    sp = sp_leer()
+    assert logik.entscheiden(sp, erg, "pruefen", f"e:{AG}", "weiter", {}, "z")["ok"]
+    assert logik.auswerten(docs, sp, None, heute)["offen"]["fehlt"] == 3
+
+
+def test_bescheinigung_fehlt_und_weicht_ab():
+    docs = jahr_2025()
+    sp = sp_leer()
+    erg = logik.auswerten(docs, sp, None, date(2026, 3, 2))
+    e = eintrag(erg, "fehlt", f"l:{AG}:2025")
+    assert e and erg["summen"][AG]["2025"]["lstb"]["status"] == "fehlt"
+    assert logik.entscheiden(sp, erg, "fehlt", e["id"], "ohne", {}, "z")["ok"]
+    assert logik.auswerten(docs, sp, None, date(2026, 3, 2))["summen"][AG]["2025"]["lstb"]["status"] == "ohne"
+    assert logik.auswerten(docs, sp_leer(), None, date(2026, 2, 20))["summen"][AG]["2025"]["lstb"]["status"] == "kommt"
+
+    docs.append(bescheinigung(900, 2025, {"brutto": 52000.0, "lohnsteuer": 5760.0}))
+    erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
+    lv = erg["summen"][AG]["2025"]["lstb"]
+    assert lv["status"] == "abweichung"
+    brutto = next(v for v in lv["vergleich"] if v["feld"] == "brutto")
+    assert brutto["diff"] == 4000.0 and brutto["aus"] == "Steuer-Brutto"
+    assert eintrag(erg, "pruefen", f"j:{AG}:2025") is not None
+
+
+def test_jahreswerte():
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 4)]
+    for nr, d in enumerate(docs, 1):
+        d["jahr"] = {"brutto": 4000.0 * nr}
+    erg = logik.auswerten(docs, sp_leer(), None, date(2026, 4, 25))
+    assert erg["summen"][AG]["2026"]["jahreswerte"] == {"status": "passt"}
+    docs[2]["jahr"] = {"brutto": 16000.0}  # eine Abrechnung davor fehlt in Paperless
+    erg = logik.auswerten(docs, sp_leer(), None, date(2026, 4, 25))
+    assert erg["summen"][AG]["2026"]["jahreswerte"]["status"] == "abweichung"
+    assert erg["hinweise"][0]["art"] == "jahreswerte"
+
+
+def test_zwei_arbeitgeber_und_zusammenfassen():
+    docs = [abrechnung(m, f"2026-{m:02d}", ag="Alte Firma GmbH") for m in range(1, 7)]
+    docs += [abrechnung(10 + m, f"2026-{m:02d}", ag="Neue Firma AG", brutto=5000.0) for m in range(7, 12)]
+    sp = sp_leer()
+    assert logik.arbeitgeber_setzen(sp, {"key": "alte-firma", "ende": "2026-06"})["ok"]
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert {a["key"] for a in erg["arbeitgeber"]} == {"alte-firma", "neue-firma"}
+    assert erg["gesamt"]["2026"]["werte"]["brutto"] == 6 * 4000.0 + 5 * 5000.0
+    assert erg["offen"]["fehlt"] == 0
+    # gleiche Firma, anders geschrieben → zusammenfassen
+    assert logik.arbeitgeber_setzen(sp, {"key": "neue-firma", "gleich": "alte-firma"})["ok"]
+    assert logik.arbeitgeber_setzen(sp, {"key": "alte-firma", "gleich": "neue-firma"})["ok"] is False
+    assert logik.arbeitgeber_setzen(sp, {"key": "alte-firma", "ende": ""})["ok"]
+    erg2 = logik.auswerten(docs, sp, None, HEUTE)
+    assert [a["key"] for a in erg2["arbeitgeber"]] == ["alte-firma"]
+
+
+def test_ohne_monat_und_ohne_werte():
+    d1 = abrechnung(1, "2026-01")
+    d1["monat"], d1["monat_quelle"] = "", ""
+    d2 = abrechnung(2, "2026-02", quelle="datum")
+    d3 = abrechnung(3, "2026-03")
+    d3["werte"] = {}
+    sp = sp_leer()
+    erg = logik.auswerten([d1, d2, d3], sp, None, HEUTE)
+    assert erg["ohne_monat"][0]["id"] == 1
+    assert eintrag(erg, "pruefen", "d:1:monat")["felder"][0]["key"] == "monat"
+    assert eintrag(erg, "pruefen", "d:2:monat")["felder"][0]["wert"] == "2026-02"
+    assert eintrag(erg, "pruefen", "d:3:werte") is not None
+    assert logik.entscheiden(sp, erg, "pruefen", "d:1:monat", "monat", {"monat": "2026-13"}, "z")["ok"] is False
+    assert logik.entscheiden(sp, erg, "pruefen", "d:1:monat", "monat", {"monat": "2026-01"}, "z")["ok"]
+    assert logik.entscheiden(sp, erg, "pruefen", "d:3:werte", "werte", {"brutto": "4.000,00", "netto": 2700}, "z")["ok"]
+    erg2 = logik.auswerten([d1, d2, d3], sp, None, HEUTE)
+    assert zeile(erg2, "2026-01")["status"] == "da" and zeile(erg2, "2026-03")["werte"]["brutto"] == 4000.0
+    assert "brutto" in zeile(erg2, "2026-03")["dokumente"][0]["hand"]
+    assert logik.entscheiden(sp, erg2, "pruefen", "d:3:werte", "ignorieren", {}, "z")["ok"]
+    erg3 = logik.auswerten([d1, d2, d3], sp, None, HEUTE)
+    assert zeile(erg3, "2026-03")["status"] == "fehlt"
+    assert next(x for x in erg3["entscheidungen"] if x["key"] == "pruefen")["verworfen"][0]["id"] == "d:3:ignoriert"
+
+
+def test_korrektur_werte_leeren_und_zuruecksetzen():
+    sp = sp_leer()
+    assert logik.korrektur_setzen(sp, {"paperless_id": 5, "werte": {"brutto": "x"}}, "z")["ok"] is False
+    assert logik.korrektur_setzen(sp, {"paperless_id": 5, "werte": {"brutto": "4.321,00", "kv": ""}, "leeren": True},
+                                  "z")["ok"]
+    assert sp["korrekturen"]["5"]["werte"] == {"brutto": 4321.0, "kv": None}
+    erg = logik.auswerten([abrechnung(5, "2026-01")], sp, None, HEUTE)
+    w = zeile(erg, "2026-01")["werte"]
+    assert w["brutto"] == 4321.0 and "kv" not in w
+    assert logik.korrektur_setzen(sp, {"paperless_id": 5, "zuruecksetzen": True}, "z")["ok"]
+    assert "5" not in sp["korrekturen"]
+
+
+def test_speicher_und_einstellungen():
+    sp = logik.speicher_sauber({"einstellungen": {"nur_admins": False, "typen": "A, b, a", "pruefen_ab": "20x"},
+                                "arbeitgeber": {"x": {"ohne": ["2026-13", "2026-02"], "zahlung": "quer"}, 5: {}},
+                                "korrekturen": {"7": {"art": "falsch", "werte": {"brutto": True}}, "x": {}}})
+    assert sp["einstellungen"]["nur_admins"] is False and sp["einstellungen"]["typen"] == ["A", "b"]
+    assert sp["einstellungen"]["pruefen_ab"] == ""
+    assert sp["arbeitgeber"]["x"]["ohne"] == ["2026-02"] and sp["arbeitgeber"]["x"]["zahlung"] == "ende"
+    assert sp["korrekturen"] == {}
+    assert logik.einstellungen_setzen(sp, {"pruefen_ab": "abc"})["ok"] is False
+    assert logik.einstellungen_setzen(sp, {"pruefen_ab": "2022", "konto": False})["ok"]
+    assert sp["einstellungen"]["konto"] is False
+
+
+def test_pruefen_ab_und_schluessel():
+    assert logik.ag_schluessel("Musterfirma GmbH & Co. KG") == "musterfirma"
+    assert logik.ag_schluessel("") == logik.OHNE
+    assert logik.suchwort_vorschlag("Stadtwerke Musterstadt GmbH") == "Musterstadt"
+    docs = [abrechnung(m, f"2020-{m:02d}") for m in range(1, 3)] + [abrechnung(50, "2026-11")]
+    sp = sp_leer()
+    logik.arbeitgeber_setzen(sp, {"key": AG, "weiter": True})
+    logik.einstellungen_setzen(sp, {"pruefen_ab": "2026"})
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert zeile(erg, "2020-01")["status"] == "da"
+    assert erg["summen"][AG]["2026"]["fehlt"] == 10  # Januar bis Oktober 2026, die Jahre davor nicht
+
+
+def test_diagnose_nur_zahlen():
+    docs = jahr_2025()
+    erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
+    dg = logik.diagnose(docs, erg)
+    assert dg["abrechnungen"] == 12 and dg["felder_erkannt"]["brutto"] == 12 and dg["monate"]["da"] == 12
+    text = str(dg)
+    assert "4000" not in text and "Musterfirma" not in text
+
+
+def test_konto_erst_ab_der_ersten_gutschrift():
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 12)]
+    gut = [gutschrift(f"g{m}", f"2026-{m:02d}-28", 2700.0) for m in range(6, 12)]
+    erg = logik.auswerten(docs, sp_leer(), {"da": True, "je_ag": {AG: gut}}, HEUTE)
+    assert zeile(erg, "2026-03")["konto"] is None  # Kontoauszüge reichen nicht so weit zurück
+    assert zeile(erg, "2026-06")["konto"]["status"] == "ok"
+    assert erg["arbeitgeber"][0]["konto_ab"] == "2026-06" and erg["arbeitgeber"][0]["konto_gefunden"] == 6
+    ohne = logik.auswerten(docs, sp_leer(), {"da": True, "je_ag": {}}, HEUTE)
+    assert all(z["konto"] is None for z in ohne["zeilen"]) and ohne["arbeitgeber"][0]["konto_gefunden"] == 0

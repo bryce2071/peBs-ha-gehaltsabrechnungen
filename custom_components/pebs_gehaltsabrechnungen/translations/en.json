@@ -1,0 +1,193 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Gehaltsabrechnungen",
+        "description": "Reads payslips and annual wage tax certificates from Paperless-ngx (access of the Paperless-ngx integration) and checks them for completeness – with yearly totals and a check against peBs Kontoauszüge. Uploads go through peBs Assistent. Everything else in the card."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already set up."
+    }
+  },
+  "services": {
+    "daten": {
+      "name": "Read data",
+      "description": "Everything for the card: list per month, completeness, yearly totals, checks (response only).",
+      "fields": {}
+    },
+    "aktualisieren": {
+      "name": "Refresh",
+      "description": "Read Paperless and bank statements again and re-evaluate.",
+      "fields": {}
+    },
+    "korrektur": {
+      "name": "Correct a payslip",
+      "description": "Set month, kind or amounts of a document by hand (used instead of what was read).",
+      "fields": {
+        "paperless_id": {
+          "name": "Paperless ID",
+          "description": "ID of the document in Paperless."
+        },
+        "monat": {
+          "name": "Month",
+          "description": "Payroll month YYYY-MM (empty = read again)."
+        },
+        "art": {
+          "name": "Kind",
+          "description": "Monthly payslip, special payment (adds up), correction (replaces the month) or not counted."
+        },
+        "werte": {
+          "name": "Amounts",
+          "description": "Field → amount, e.g. brutto, netto, auszahlung, lohnsteuer, kv. Empty = read again."
+        },
+        "leeren": {
+          "name": "Remove empty fields",
+          "description": "Empty amounts mean “does not exist” instead of “read again”."
+        },
+        "arbeitgeber": {
+          "name": "Employer",
+          "description": "Employer key when the correspondent in Paperless is missing or wrong."
+        },
+        "jahr": {
+          "name": "Year",
+          "description": "Year of a wage tax certificate."
+        },
+        "zuruecksetzen": {
+          "name": "Reset",
+          "description": "Remove all corrections of this document."
+        }
+      }
+    },
+    "arbeitgeber": {
+      "name": "Employer settings",
+      "description": "Name, person, start and end, search word for the bank account, pay day, merge, months without payslip.",
+      "fields": {
+        "key": {
+          "name": "Key",
+          "description": "Key of the employer (from the card)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Display name (empty = name from Paperless)."
+        },
+        "person": {
+          "name": "Person",
+          "description": "For whom (e.g. two salaries in one household)."
+        },
+        "beginn": {
+          "name": "Start",
+          "description": "First month YYYY-MM (empty = first payslip)."
+        },
+        "ende": {
+          "name": "End",
+          "description": "Last month YYYY-MM (empty = still running)."
+        },
+        "aus": {
+          "name": "Hide",
+          "description": "Do not check and leave out of the totals."
+        },
+        "suchwort": {
+          "name": "Search word for the account",
+          "description": "Used to find the credits in peBs Kontoauszüge."
+        },
+        "zahlung": {
+          "name": "Pay day",
+          "description": "ende = paid at or after month end, voraus = paid in advance (e.g. civil servants)."
+        },
+        "gleich": {
+          "name": "Merge with",
+          "description": "Key of another employer (same company, spelled differently)."
+        },
+        "weiter": {
+          "name": "Still running",
+          "description": "Do not assume it ended, even if nothing came for a while."
+        },
+        "ohne_dazu": {
+          "name": "Month without payslip",
+          "description": "Do not expect this month (YYYY-MM)."
+        },
+        "ohne_weg": {
+          "name": "Expect month again",
+          "description": "Expect YYYY-MM again."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Admins only, check against the bank account, more document types, check from year.",
+      "fields": {
+        "nur_admins": {
+          "name": "Admins only",
+          "description": "Only administrators may see and change the data (default)."
+        },
+        "konto": {
+          "name": "Check against the account",
+          "description": "Compare credits from peBs Kontoauszüge with the payslips."
+        },
+        "typen": {
+          "name": "More document types",
+          "description": "Names of document types in Paperless that are payslips too (comma separated)."
+        },
+        "typen_lstb": {
+          "name": "More types for certificates",
+          "description": "Names of document types that are wage tax certificates."
+        },
+        "pruefen_ab": {
+          "name": "Check from",
+          "description": "Report missing months only from this year on (empty = from the first payslip)."
+        }
+      }
+    },
+    "diagnose": {
+      "name": "Diagnostics",
+      "description": "Counts only: documents found, fields recognized, months, checks. With layout the structure of a payslip without content.",
+      "fields": {
+        "layout": {
+          "name": "Show structure",
+          "description": "neueste, wenigste (read worst) or a Paperless ID – digits and names masked."
+        },
+        "lstb": {
+          "name": "Wage tax certificate",
+          "description": "Structure of a wage tax certificate instead of a payslip."
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "For the assistant: open",
+      "description": "Missing payslips and unclear items for “Zu entscheiden” in peBs Assistent.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "With dismissed",
+          "description": "Also months without payslip and documents not counted (to restore)."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "For the assistant: decide",
+      "description": "Answer to a button under “Zu entscheiden”.",
+      "fields": {
+        "gruppe": {
+          "name": "Group",
+          "description": "fehlt or pruefen."
+        },
+        "id": {
+          "name": "Entry",
+          "description": "Key of the entry."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "Key of the button."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Inputs from the form."
+        },
+        "trotzdem": {
+          "name": "Anyway",
+          "description": "Run anyway after a question."
+        }
+      }
+    }
+  }
+}

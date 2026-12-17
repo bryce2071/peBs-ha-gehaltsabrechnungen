@@ -1,0 +1,36 @@
+# Hinweise für Claude
+
+## Versionsnummern und Releases
+
+- Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
+- Die Nummer steht an diesen Stellen und muss überall gleich sein (der Test `tests/test_paket.py` prüft das):
+  - `custom_components/pebs_gehaltsabrechnungen/manifest.json` („version“)
+  - `custom_components/pebs_gehaltsabrechnungen/const.py` (`VERSION`)
+  - `custom_components/pebs_gehaltsabrechnungen/frontend/pebs-gehaltsabrechnungen-karte.js` (`VERSION`)
+- Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
+- Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an. Tags und Releases nicht von Hand anlegen oder verschieben.
+- In Home Assistant installieren: warten, bis GitHub das Release zeigt (`git ls-remote --tags origin`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+- Neue Funktionen in der Karte immer auch in den zugeklappten Erklärungen beschreiben („Wichtig zu wissen“, „Was wird verglichen?“, „Was bedeuten die Einstellungen?“).
+
+## Datenschutz (Gehaltsdaten!)
+
+- Das Repo ist öffentlich: keine echten Namen, Arbeitgeber, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits – auch nicht „anonymisiert“ nachgebaut. Beispiele in `tests/beispiele.py` und `tests/conftest.py` sind frei erfunden (Musterfirma, Musterstadt).
+- Echte Abrechnungen nur in Home Assistant prüfen und dabei nur Zählwerte ansehen: Dienst `pebs_gehaltsabrechnungen.diagnose` (Anzahlen). Passt das Auslesen nicht, mit `layout` den Aufbau ansehen – Ziffern als 9, unbekannte Wörter als x, ohne IBAN (`lesen.maskiert`). Keine Beträge, Namen oder Texte in den Chat übernehmen.
+- Die Integration liest nur (Paperless über den Zugang der Paperless-ngx-Integration, Konto über `pebs_kontoauszuege.buchungen`) und speichert keine Zugangsdaten. „Nur Administratoren“ (Standard) sperrt alle Dienste für andere Benutzer (`__init__._erlaubt`); der Sensor zeigt keine Beträge.
+
+## Aufbau
+
+- Reine Logik ohne Home Assistant (`python -m pytest tests`):
+  - `lesen.py` – Text aus Paperless lesen: `abrechnung_lesen` (Weg 1 Zeile: `_zeile_holen`, Weg 2 Spalten: `_spalten_holen` mit `_zuordnen` nach der Mitte der Spalte; Jahreswerte aus Zeilen mit „Jahr“/„kumuliert“), `monat_finden` (Stichwort im Text → Titel → erster Monat oben → Datum aus Paperless), `art_finden` (Korrektur, Sonderzahlung nur aus Titel und Kopf), `lstb_lesen` (Zeilen des amtlichen Musters, Euro und Cent auch in zwei Spalten), `typ_art`/`titel_art`, `maskiert` (Diagnose).
+  - Bezeichnungen je Feld in `_MUSTER_TEXT`; `_DAVOR_NICHT` verwirft Arbeitgeberanteile, Zuschüsse, pauschale Steuer. Neue Schreibweisen dort ergänzen und in `tests/beispiele.py` mit einem erfundenen Beispiel abdecken.
+  - Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann wird jedes Dokument neu gelesen.
+  - `logik.py` – `auswerten` (Arbeitgeber über `ag_schluessel` des Korrespondenten, Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
+- Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
+- Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
+
+## Zusammenspiel mit anderen peBs-Integrationen (dort mitziehen, wenn sich etwas ändert)
+
+- **peBs Assistent:** „Zu entscheiden“ über `assistent_offen` (Gruppen `fehlt`, `pruefen`; Einträge mit `aktionen`, `felder`, `art: "hochladen"`) und `assistent_entscheiden` (`gruppe`, `id`, `aktion`, `werte`) – Aufbau siehe README des Assistenten. Hochladen über `window.pebsAssistent.oeffnen(hass, { ansicht: "hochladen", titel, zurueck, zurueckText, herkunft })` (ohne `ziel` – der Assistent kennt Gehaltsabrechnungen nicht als Weitergabe-Ziel), Sprung zu den Entscheidungen mit `{ ansicht: "entscheiden", ziel: DOMAIN, gruppe }`. Signal `pebs_assistent_neu` → Paperless nach `NACHLAUF_S` neu lesen.
+- **peBs Kontoauszüge:** `pebs_kontoauszuege.buchungen` mit `suche` (Suchwort des Arbeitgebers), `richtung: "ein"`, `von`, `auswertung: true`, Seiten (`pro_seite`, `seite`, Antwort `seiten`); Felder der Buchung `id`, `datum`, `betrag`, `gegenpartei`, `zweck`. Signal `pebs_kontoauszuege_neu`, Ereignis `pebs_kontoauszuege_import`.
+- **Paperless-ngx-Integration:** Zugang aus `entry.data` (`url`, `api_key`, `verify_ssl`) wie in peBs Krankenkassenleistungen.
+- Karte: die Bausteine „Rückmeldung beim Speichern“, „Animierter Aktualisieren-Knopf“, „✕ zum Leeren“, „Markieren und kopieren“ und „Weitergeben“ sind dieselben wie in allen peBs-Karten (übernommen aus peBs Kostenaufstellung 1.1.1, dort aus peBs Kontoauszüge 1.24.0) – Änderungen dort hierher mitziehen.

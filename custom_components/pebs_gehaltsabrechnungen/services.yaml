@@ -1,0 +1,154 @@
+daten:
+
+aktualisieren:
+
+korrektur:
+  fields:
+    paperless_id:
+      required: true
+      example: 1234
+      selector:
+        number:
+          min: 1
+          max: 100000000
+          mode: box
+    monat:
+      example: "2026-03"
+      selector:
+        text:
+    art:
+      selector:
+        select:
+          options:
+            - regulaer
+            - sonder
+            - korrektur
+            - ignorieren
+    werte:
+      example: '{"brutto": "4.321,00", "netto": "2.876,54"}'
+      selector:
+        object:
+    leeren:
+      selector:
+        boolean:
+    arbeitgeber:
+      selector:
+        text:
+    jahr:
+      selector:
+        number:
+          min: 1990
+          max: 2100
+          mode: box
+    zuruecksetzen:
+      selector:
+        boolean:
+
+arbeitgeber:
+  fields:
+    key:
+      required: true
+      example: "musterfirma"
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    person:
+      selector:
+        text:
+    beginn:
+      example: "2019-04"
+      selector:
+        text:
+    ende:
+      example: "2026-06"
+      selector:
+        text:
+    aus:
+      selector:
+        boolean:
+    suchwort:
+      example: "Musterfirma"
+      selector:
+        text:
+    zahlung:
+      selector:
+        select:
+          options:
+            - ende
+            - voraus
+    gleich:
+      selector:
+        text:
+    weiter:
+      selector:
+        boolean:
+    ohne_dazu:
+      example: "2026-03"
+      selector:
+        text:
+    ohne_weg:
+      example: "2026-03"
+      selector:
+        text:
+
+einstellungen:
+  fields:
+    nur_admins:
+      selector:
+        boolean:
+    konto:
+      selector:
+        boolean:
+    typen:
+      example: "Lohnzettel, Monatsabrechnung"
+      selector:
+        text:
+    typen_lstb:
+      selector:
+        text:
+    pruefen_ab:
+      example: "2020"
+      selector:
+        text:
+
+diagnose:
+  fields:
+    layout:
+      example: "neueste"
+      selector:
+        text:
+    lstb:
+      selector:
+        boolean:
+
+assistent_offen:
+  fields:
+    mit_verworfen:
+      selector:
+        boolean:
+
+assistent_entscheiden:
+  fields:
+    gruppe:
+      required: true
+      selector:
+        select:
+          options:
+            - fehlt
+            - pruefen
+    id:
+      required: true
+      selector:
+        text:
+    aktion:
+      required: true
+      selector:
+        text:
+    werte:
+      selector:
+        object:
+    trotzdem:
+      selector:
+        boolean:
