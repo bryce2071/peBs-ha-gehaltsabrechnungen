@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.1.1";
+  const VERSION = "1.2.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2429,7 +2429,8 @@
       const felder = this._d.felder.filter((f) => ok(w[f.key]) || hand.has(f.key));
       const steuern = ["lohnsteuer", "soli", "kirchensteuer"].filter((f) => ok(w[f])).reduce((s, f) => s + w[f], 0);
       const sozial = ["kv", "rv", "av", "pv"].filter((f) => ok(w[f])).reduce((s, f) => s + w[f], 0);
-      const werte = felder.map((f) => `<div class="${hand.has(f.key) ? "hand" : ""}"><span>${esc(f.name)}</span><span>${eur(w[f.key])}</span></div>`).join("")
+      const kontoMarke = `<ha-icon icon="mdi:bank-check" title="Auszahlung per Kontoabgleich bestätigt" style="--mdc-icon-size:14px;color:${GRUEN};margin-left:4px"></ha-icon>`;
+      const werte = felder.map((f) => `<div class="${hand.has(f.key) ? "hand" : ""}"><span>${esc(f.name)}${f.key === "auszahlung" && d.auszahlung_konto && !hand.has(f.key) ? kontoMarke : ""}</span><span>${eur(w[f.key])}</span></div>`).join("")
         + (steuern ? `<div class="summe"><span>Steuern zusammen</span><span>${eur(steuern)}</span></div>` : "")
         + (sozial ? `<div class="summe"><span>Sozialabgaben zusammen</span><span>${eur(sozial)}</span></div>` : "");
       const jahr = d.jahr && typeof d.jahr === "object" ? Object.entries(d.jahr).filter(([, v]) => ok(v)) : [];
@@ -2597,7 +2598,8 @@
         "<b>Vollständig?</b> Je Arbeitgeber wird jeder Monat vom Beginn bis heute erwartet. Fehlend heißt: keine Abrechnung, 20 Tage nach Monatsende. Fehlende Monate stehen auch im Assistenten unter „Zu entscheiden“ – dort hochladen oder „gibt es nicht“ (z. B. Elternzeit).",
         "<b>Mehrere im Monat:</b> Eine Korrektur ersetzt den Monat, eine Sonderzahlung zählt dazu, doppelt Abgelegtes zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur Entscheidung in den Assistenten.",
         "<b>Arbeitgeber:</b> der Korrespondent in Paperless – heißt er nur allgemein (z. B. „Arbeitgeber“), benennt ihn der Absender der passenden Gehaltsgutschrift im Konto. Von dessen erster Gutschrift an wird jeder Monat erwartet. Gehaltseingänge ohne passende Abrechnung stehen oben unter „Gehaltseingänge ohne Abrechnung“.",
-        "<b>Konto:</b> Die Auszahlung (sonst das Netto) wird mit den Gutschriften in peBs Kontoauszüge verglichen – <ha-icon icon=\"mdi:bank-check\" style=\"--mdc-icon-size:15px;color:var(--success-color,#43a047)\"></ha-icon> passt, <ha-icon icon=\"mdi:bank-remove\" style=\"--mdc-icon-size:15px;color:#f47230\"></ha-icon> weicht ab, <ha-icon icon=\"mdi:bank-transfer-in\" style=\"--mdc-icon-size:15px;color:var(--error-color,#db4437)\"></ha-icon> Gutschrift ohne Abrechnung.",
+        "<b>Personalnummern:</b> Stehen beim selben Arbeitgeber verschiedene Personalnummern (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe – „(Pers.-Nr. …12)“ zeigt nur die letzten zwei Ziffern. Name und Person je Reihe im Zahnrad; eine falsch einsortierte Abrechnung über Korrigieren › Arbeitgeber umhängen.",
+        "<b>Konto:</b> Die Auszahlung (sonst das Netto) wird mit den Gutschriften in peBs Kontoauszüge verglichen – <ha-icon icon=\"mdi:bank-check\" style=\"--mdc-icon-size:15px;color:var(--success-color,#43a047)\"></ha-icon> passt, <ha-icon icon=\"mdi:bank-remove\" style=\"--mdc-icon-size:15px;color:#f47230\"></ha-icon> weicht ab, <ha-icon icon=\"mdi:bank-transfer-in\" style=\"--mdc-icon-size:15px;color:var(--error-color,#db4437)\"></ha-icon> Gutschrift ohne Abrechnung. Passt ein Betrag rund um „Auszahlungsbetrag“ auf den Cent zu einer Gutschrift, gilt er als Auszahlung (grünes Bank-Häkchen an der Auszahlung) – so stimmen auch schlecht gelesene Scans.",
         "<b>Jahressummen</b> oben je Jahr (Kopieren für die Steuererklärung) und unter jedem Arbeitgeber (Σ). Mit der Lohnsteuerbescheinigung wird die Summe Zeile für Zeile verglichen; stehen auf den Abrechnungen Jahreswerte, werden auch die geprüft.",
         "<b>Antippen</b> einer Zeile zeigt alle Beträge, die Quelle des Monats und den Link nach Paperless. <b>Korrigieren</b> überschreibt falsch Gelesenes (✎) – „Wie gelesen“ nimmt das zurück.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen.",

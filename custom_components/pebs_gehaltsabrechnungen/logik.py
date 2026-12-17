@@ -258,23 +258,36 @@ def _partei(g: dict[str, Any]) -> str:
 
 
 def _bank_zuordnen(docs: list[dict[str, Any]], gutschriften: list[dict[str, Any]]) -> None:
-    """Wer hat das Gehalt überwiesen? Gutschrift mit genau der Auszahlung (sonst dem Netto) rund um den Monat – kommt
-    sie eindeutig von einem Absender, steht er als bank_partei/bank_name an der Abrechnung."""
+    """Wer hat das Gehalt überwiesen? Gutschrift mit genau der Auszahlung rund um den Monat – kommt sie eindeutig von
+    einem Absender, steht er als bank_partei/bank_name an der Abrechnung. Geprüft werden die gelesene Auszahlung, die
+    Beträge rund um „Auszahlungsbetrag“ (kandidaten) und das Netto; passt einer davon, gilt er als Auszahlung (von Hand
+    Eingetragenes bleibt)."""
     for d in docs:
         if d.get("doc_art") != "abrechnung" or d.get("art") == "ignorieren" or not monat_ok(d.get("monat")):
             continue
-        ziel = _betrag_fuer_konto(d.get("werte") or {})
-        if not ziel:
+        w = d.get("werte") or {}
+        kandidaten: list[float] = []
+        for x in [w.get("auszahlung"), *(d.get("kandidaten") or []), w.get("netto")]:
+            if isinstance(x, (int, float)) and x > 0 and x not in kandidaten:
+                kandidaten.append(float(x))
+        if not kandidaten:
             continue
         m = d["monat"]
         von = date(int(m[:4]), int(m[5:7]), 1) - timedelta(days=20)
         bis = monatsende(m) + timedelta(days=20)
-        treffer = [g for g in gutschriften if (gd := _datum(g.get("datum"))) and von <= gd <= bis
-                   and abs(abs(float(g.get("betrag") or 0)) - ziel) <= 0.01 and _partei(g) != OHNE]
-        parteien = {_partei(g) for g in treffer}
-        if len(parteien) == 1:
+        im_fenster = [g for g in gutschriften if (gd := _datum(g.get("datum"))) and von <= gd <= bis
+                      and _partei(g) != OHNE]
+        for ziel in kandidaten:
+            treffer = [g for g in im_fenster if abs(abs(float(g.get("betrag") or 0)) - ziel) <= 0.01]
+            parteien = {_partei(g) for g in treffer}
+            if len(parteien) != 1:
+                continue
             d["bank_partei"] = parteien.pop()
             d["bank_name"] = txt(max(treffer, key=lambda g: g["datum"]).get("gegenpartei"), 80)
+            if "auszahlung" not in (d.get("hand") or []) and w.get("auszahlung") != ziel:
+                d["werte"] = {**w, "auszahlung": ziel}
+                d["auszahlung_konto"] = True
+            break
 
 
 def _arbeitgeber_festlegen(docs: list[dict[str, Any]], sp: dict[str, Any]) -> None:
@@ -296,8 +309,27 @@ def _arbeitgeber_festlegen(docs: list[dict[str, Any]], sp: dict[str, Any]) -> No
             key, name = next(iter(je_roh[d["ag_roh"]])), ""
         else:
             key, name = d["ag_roh"], d.get("korrespondent") or ""
+        d["ag_basis"], d["ag_name"] = key, name
+    # Mehrere Personalnummern beim selben Arbeitgeber (z. B. zwei Personen im Haushalt): je Nummer eine eigene Reihe.
+    # Abrechnungen ohne lesbare Nummer kommen zur Nummer mit der ähnlichsten üblichen Auszahlung.
+    je_nummer: dict[str, dict[str, dict[str, Any]]] = {}
+    for d in docs:
+        if d.get("pnr") and d.get("doc_art") == "abrechnung" and not d.get("ag_hand"):
+            e = je_nummer.setdefault(d["ag_basis"], {}).setdefault(d["pnr"], {"betraege": [], "ende": ""})
+            e["ende"] = e["ende"] or d.get("pnr_ende") or ""
+            if b := _betrag_fuer_konto(d.get("werte") or {}):
+                e["betraege"].append(b)
+    for d in docs:
+        key, nummern, pnr = d["ag_basis"], je_nummer.get(d["ag_basis"]) or {}, d.get("pnr") or ""
+        if len(nummern) > 1 and not d.get("ag_hand"):
+            if pnr not in nummern and d.get("doc_art") == "abrechnung" and (b := _betrag_fuer_konto(d.get("werte") or {})):
+                ueblich = {n: statistics.median(e["betraege"]) for n, e in nummern.items() if e["betraege"]}
+                pnr = min(ueblich, key=lambda n: abs(ueblich[n] - b)) if ueblich else ""
+            if pnr in nummern:
+                basis = d["ag_name"] or d.get("korrespondent") or key
+                key = f"{key}~{pnr}"
+                d["ag_name"] = f"{basis} (Pers.-Nr. …{nummern[pnr]['ende'] or '?'})"
         d["ag"] = ag_aufloesen(sp, key)
-        d["ag_name"] = name
 
 
 def _betrag_fuer_konto(werte: dict[str, float]) -> float | None:
@@ -452,6 +484,17 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         if d.get("bank_partei"):
             parteien.setdefault(d["ag"], set()).add(d["bank_partei"])
     keys = sorted({d["ag"] for d in wirksam})
+    # Zahlt ein Absender mehrere Reihen (zwei Personalnummern), gehört jede Gutschrift zur Reihe mit der ähnlichsten
+    # Auszahlung
+    serien: dict[str, list[str]] = {}
+    for key, ps in parteien.items():
+        for p in ps:
+            serien.setdefault(p, []).append(key)
+    median_aus: dict[str, float] = {}
+    for key in keys:
+        betraege = [b for d in abrechnungen if d["ag"] == key and (b := _betrag_fuer_konto(d.get("werte") or {}))]
+        if betraege:
+            median_aus[key] = statistics.median(betraege)
     arbeitgeber: list[dict[str, Any]] = []
     zeilen: list[dict[str, Any]] = []
     summen: dict[str, dict[str, Any]] = {}
@@ -484,7 +527,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             monat_zeile[m] = {"gezaehlt": gezaehlt, "docs": liste, "zustand": zustand}
         # Konto
         eigene = {str(g["id"]) for g in (konto.get("je_ag") or {}).get(key) or [] if isinstance(g, dict) and g.get("id")}
-        gutschriften = [g for gid, g in gehalt.items() if gid in eigene or _partei(g) in bank]
+        gutschriften = [g for gid, g in gehalt.items()
+                        if gid in eigene or (_partei(g) in bank and _reihe_fuer(g, serien, median_aus) == key)]
         k_erg = _konto_abgleichen(monat_zeile, gutschriften, e["zahlung"], e["konto_ok"]) if gutschriften \
             else {"rest": {}, "ueblich": None, "gefunden": 0, "zugeordnet": 0}
         konto_stat["gutschriften"] += k_erg["gefunden"]
@@ -605,6 +649,16 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
     }
 
 
+def _reihe_fuer(g: dict[str, Any], serien: dict[str, list[str]], median_aus: dict[str, float]) -> str:
+    """Zu welcher Reihe gehört eine Gutschrift? Bei nur einer Reihe des Absenders zu dieser, sonst zur Reihe mit der
+    ähnlichsten üblichen Auszahlung."""
+    reihen = serien.get(_partei(g)) or []
+    if len(reihen) <= 1:
+        return reihen[0] if reihen else ""
+    betrag = abs(float(g.get("betrag") or 0))
+    return min(reihen, key=lambda k: abs(betrag - median_aus[k]) / median_aus[k] if k in median_aus else 9e9)
+
+
 def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], quittiert: bool) -> dict[str, Any] | None:
     if gezaehlt:
         passend = [d["konto"] for d in gezaehlt if d.get("konto")]
@@ -629,7 +683,8 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:
     return {k: d.get(k) for k in ("id", "titel", "datum", "url", "art", "zaehlt", "grund", "werte", "jahr",
                                    "monat", "monat_quelle", "quelle", "hand", "leer", "konto", "korrespondent",
-                                   "art_hand", "bank_name", "ag_hand") if d.get(k) not in (None, "", [], {})}
+                                   "art_hand", "bank_name", "ag_hand", "auszahlung_konto")
+            if d.get(k) not in (None, "", [], {})}
 
 
 def _lstb_kurz(d: dict[str, Any]) -> dict[str, Any]:
@@ -1122,4 +1177,9 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
         "arbeitgeber": len(erg.get("arbeitgeber") or []), "monate": status, "konto": erg.get("konto") or {},
         "bank_zugeordnet": erg.get("bank_zugeordnet", 0), "absender_ohne_abrechnung": len(erg.get("fremde") or []),
         "lstb_vergleich": lstb_vergleich, "offen": erg.get("offen") or {},
+        "mit_personalnummer": sum(1 for d in abr if d.get("pnr")),
+        "personalnummern": len({d["pnr"] for d in abr if d.get("pnr")}),
+        "mit_kandidaten": sum(1 for d in abr if d.get("kandidaten")),
+        "auszahlung_ueber_konto": sum(1 for z in erg.get("zeilen") or [] for d in z.get("dokumente") or []
+                                      if d.get("auszahlung_konto")),
     }

@@ -16,6 +16,7 @@ Steuer-ID, Sozialversicherungsnummer, Bankverbindung und Namen werden nie gelese
 from __future__ import annotations
 
 from datetime import date
+import hashlib
 import re
 from typing import Any
 
@@ -398,6 +399,38 @@ def _spalten_holen(zeilen: list[str]) -> tuple[dict[str, float], dict[str, float
     return werte, jahr
 
 
+_PNR = re.compile(r"pers(?:onal)?\.?[\s-]*(?:nr|nummer)\.?\s*[:.]?\s*(\d{2,10})\b|personalnummer\s*[:.]?\s*(\d{2,10})\b",
+                  re.IGNORECASE)
+
+
+def personalnummer(text: str) -> tuple[str, str]:
+    """Personalnummer – nur als Kennzeichen (Prüfsumme) und die letzten zwei Ziffern, nie die Nummer selbst."""
+    m = _PNR.search("\n".join(_zeilen(text)[:60]))
+    if not m:
+        return "", ""
+    nummer = (m.group(1) or m.group(2) or "").lstrip("0") or "0"
+    return hashlib.sha256(f"pebs-pnr:{nummer}".encode()).hexdigest()[:8], nummer[-2:]
+
+
+def _auszahlung_kandidaten(zeilen: list[str]) -> list[float]:
+    """Alle Beträge rund um „Auszahlungsbetrag“ (dieselbe Zeile danach und die drei Zeilen darunter) – beim Abgleich
+    mit dem Konto zählt der, der genau zu einer Gutschrift passt."""
+    aus: list[float] = []
+    for i, zeile in enumerate(zeilen):
+        treffer = [t for t in _bezeichnungen(zeile) if t[0] == "auszahlung"]
+        if not treffer:
+            continue
+        kandidaten = [b[2] for b in betraege(zeile) if b[0] >= treffer[0][2]]
+        for z in zeilen[i + 1:i + 4]:
+            if _NEUE_ABRECHNUNG.search(z):
+                break
+            kandidaten += [b[2] for b in betraege(z)]
+        for k in kandidaten:
+            if k > 0 and k not in aus:
+                aus.append(k)
+    return aus[:12]
+
+
 def abrechnung_lesen(text: str, titel: str = "", datum: str = "", heute: date | None = None) -> dict[str, Any]:
     """Werte einer Gehaltsabrechnung: werte (Monat), jahr (Jahreswerte, soweit gedruckt), quelle je Feld (zeile oder
     spalte), monat mit monat_quelle, art (regulaer, korrektur, sonder) und leer (kein Text – z. B. Scan ohne
@@ -422,8 +455,10 @@ def abrechnung_lesen(text: str, titel: str = "", datum: str = "", heute: date | 
             jahr[feld] = abs(jahr[feld])
     _plausibel(werte, quelle)
     monat, monat_quelle = monat_finden(text, titel, datum, heute)
+    pnr, pnr_ende = personalnummer(text)
     return {"werte": werte, "jahr": jahr, "quelle": quelle, "monat": monat, "monat_quelle": monat_quelle,
-            "art": art_finden(text, titel), "leer": leer}
+            "art": art_finden(text, titel), "leer": leer, "kandidaten": _auszahlung_kandidaten(zeilen),
+            "pnr": pnr, "pnr_ende": pnr_ende}
 
 
 def _plausibel(werte: dict[str, float], quelle: dict[str, str]) -> None:
@@ -439,6 +474,11 @@ def _plausibel(werte: dict[str, float], quelle: dict[str, str]) -> None:
         if feld in werte and werte[feld] > brutto * 1.5:
             werte.pop(feld)
             quelle.pop(feld, None)
+    # Auszahlung weit weg vom Netto: wohl aus der Nachbarspalte gelesen – lieber keine (der Kontoabgleich holt sie)
+    netto = werte.get("netto")
+    if netto and "auszahlung" in werte and not 0.3 * netto <= werte["auszahlung"] <= 1.25 * netto:
+        werte.pop("auszahlung")
+        quelle.pop("auszahlung", None)
 
 
 # ---------------------------------------------------------------- Lohnsteuerbescheinigung

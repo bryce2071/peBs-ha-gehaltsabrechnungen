@@ -29,6 +29,13 @@
     (`_NEUTRAL`: KV-/PV-/RV-/AV-Brutto, Abzüge-Summen) zählen mit; gleich viele Beträge wie Spalten → der Reihe nach
     (`_wertzeile`); zwischen Bezeichnung und Betrag nur Füllwerk (`_FUELL`); Abschnitt „Jahreswerte“ bis zur nächsten
     Überschrift „Abrechnung der …“ (doppelte Textebene); Zeilen mit „Σ“ zählen nicht.
+  - Ab 1.2.0 (`LESER_VERSION` 3): `_auszahlung_kandidaten` – alle Beträge rund um „Auszahlungsbetrag“ (Zeile danach und
+    drei Zeilen darunter); `_bank_zuordnen` nimmt den, der auf den Cent zu einer Gutschrift passt, als Auszahlung
+    (`auszahlung_konto`, von Hand Eingetragenes bleibt). `_plausibel` verwirft eine Auszahlung unter 30 % oder über
+    125 % des Nettos. `personalnummer` liefert nur eine Prüfsumme (sha256, 8 Zeichen) und die letzten zwei Ziffern –
+    die Nummer selbst wird nie gespeichert; mehrere Nummern beim selben Arbeitgeber → Reihen `<key>~<prüfsumme>`
+    (`_arbeitgeber_festlegen`), Gutschriften desselben Absenders an die Reihe mit der ähnlichsten Auszahlung
+    (`_reihe_fuer`).
   - `logik.py` – `auswerten` (Arbeitgeber: `_bank_zuordnen` – Absender der genau passenden Gutschrift, `_arbeitgeber_festlegen` – von Hand, Korrespondent oder bei `ALLGEMEIN` der Absender; Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).

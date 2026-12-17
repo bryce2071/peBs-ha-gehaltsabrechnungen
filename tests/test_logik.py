@@ -296,3 +296,48 @@ def test_allgemeiner_korrespondent_ohne_gutschrift_bleibt():
     erg = logik.auswerten(docs, sp_leer(), None, HEUTE)
     a = erg["arbeitgeber"][0]
     assert a["key"] == "arbeitgeber" and a["suchwort"] == "" and a["bank"] == []
+
+
+def test_auszahlung_ueber_das_konto():
+    """Falsch gelesene Auszahlung: der Betrag rund um „Auszahlungsbetrag“, der auf den Cent zur Gutschrift passt, gilt –
+    von Hand Eingetragenes bleibt."""
+    docs = [abrechnung(m, f"2026-{m:02d}", ag="Arbeitgeber", netto=2700.0, auszahlung=270.0) for m in (3, 4)]
+    docs[0]["kandidaten"] = [12.5, 2650.4]
+    docs[1]["kandidaten"] = [2650.4]
+    gehalt = [gutschrift(f"a{m}", f"2026-{m:02d}-27", 2650.4, "ACME WERKE GMBH") for m in (3, 4)]
+    sp = logik.speicher_sauber({"korrekturen": {"4": {"werte": {"auszahlung": 270.0}}}})
+    erg = logik.auswerten(docs, sp, {"da": True, "gehalt": gehalt, "je_ag": {}}, HEUTE)
+    assert [a["key"] for a in erg["arbeitgeber"]] == ["acme-werke"]
+    maerz = zeile(erg, "2026-03", "acme-werke")
+    assert maerz["dokumente"][0]["werte"]["auszahlung"] == 2650.4 and maerz["dokumente"][0]["auszahlung_konto"]
+    assert maerz["konto"]["status"] == "ok"
+    april = zeile(erg, "2026-04", "acme-werke")["dokumente"][0]
+    assert april["werte"]["auszahlung"] == 270.0 and not april.get("auszahlung_konto")
+    assert erg["bank_zugeordnet"] == 2
+    assert logik.diagnose(docs, erg)["auszahlung_ueber_konto"] == 1
+
+
+def test_zwei_personalnummern_beim_selben_arbeitgeber():
+    """Zwei Personen bei derselben Firma: je Personalnummer eine Reihe, die Gutschriften gehen an die passende."""
+    docs = []
+    for m in (1, 2, 3):
+        a = abrechnung(10 + m, f"2026-{m:02d}", netto=2700.0)
+        a["pnr"], a["pnr_ende"] = "aaaa1111", "11"
+        b = abrechnung(20 + m, f"2026-{m:02d}", brutto=2000.0, netto=1500.0)
+        b["pnr"], b["pnr_ende"] = "bbbb2222", "22"
+        docs += [a, b]
+    ohne = abrechnung(30, "2026-04", brutto=2000.0, netto=1510.0)  # Nummer nicht lesbar – ähnlich wie Reihe …22
+    docs.append(ohne)
+    gut = [gutschrift(f"x{m}", f"2026-{m:02d}-27", 2700.0) for m in (1, 2, 3, 4)]
+    gut += [gutschrift(f"y{m}", f"2026-{m:02d}-27", 1500.0 if m < 4 else 1510.0) for m in (1, 2, 3, 4)]
+    erg = logik.auswerten(docs, sp_leer(), {"da": True, "gehalt": gut, "je_ag": {}}, HEUTE)
+    reihen = {a["key"]: a for a in erg["arbeitgeber"]}
+    assert set(reihen) == {f"{AG}~aaaa1111", f"{AG}~bbbb2222"}
+    assert reihen[f"{AG}~aaaa1111"]["name"] == "Musterfirma GmbH (Pers.-Nr. …11)"
+    assert reihen[f"{AG}~bbbb2222"]["anzahl"] == 4
+    assert zeile(erg, "2026-04", f"{AG}~bbbb2222")["status"] == "da"
+    assert zeile(erg, "2026-04", f"{AG}~aaaa1111")["status"] == "fehlt"
+    for key in reihen:
+        for m in ("2026-01", "2026-02", "2026-03"):
+            assert zeile(erg, m, key)["konto"]["status"] == "ok"
+    assert erg["fremde"] == []

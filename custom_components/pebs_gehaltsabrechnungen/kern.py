@@ -66,9 +66,11 @@ def _lesen_sync(meta: dict[str, Any], text: str, heute: Any) -> dict[str, Any]:
     if meta["doc_art"] == "lstb":
         r = lesen.lstb_lesen(text, meta["titel"], meta["datum"], heute)
         teil = {k: r[k] for k in ("werte", "jahr", "jahr_quelle", "von", "bis", "leer")}
+        teil["pnr"], teil["pnr_ende"] = lesen.personalnummer(text)
     else:
         r = lesen.abrechnung_lesen(text, meta["titel"], meta["datum"], heute)
-        teil = {k: r[k] for k in ("werte", "jahr", "quelle", "monat", "monat_quelle", "art", "leer")}
+        teil = {k: r[k] for k in ("werte", "jahr", "quelle", "monat", "monat_quelle", "art", "leer", "kandidaten", "pnr",
+                                  "pnr_ende")}
     return {**meta, **teil, "v": LESER_VERSION}
 
 

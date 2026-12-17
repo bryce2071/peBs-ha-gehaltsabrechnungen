@@ -129,3 +129,37 @@ def test_formular_scan_mit_lesefehlern():
 def test_lesefehler_bei_betraegen():
     assert [b[2] for b in lesen.betraege(lesen._glaetten("9.999.99 EUR 1,234,56 EUR 999.99 EUR 9.999 EUR"))] == [
         9999.99, 1234.56, 999.99]
+
+
+AUSZAHLUNG_DARUNTER = """Musterfirma GmbH · Musterweg 1 · 12345 Musterstadt
+Pers.-Nr. 004711          Abrechnung der Brutto/Netto-Bezüge für März 2026
+Gesamt-Brutto                          4.000,00
+Netto-Verdienst                        2.700,00
+Auszahlungsbetrag
+                                       2.650,40
+Überweisung an Sparkasse Musterstadt
+"""
+
+
+def test_personalnummer_nur_als_kennzeichen():
+    kennung, ende = lesen.personalnummer(AUSZAHLUNG_DARUNTER)
+    assert len(kennung) == 8 and ende == "11" and "4711" not in kennung
+    # führende Nullen und Schreibweise ändern nichts
+    assert lesen.personalnummer("Personalnummer: 4711\nGehaltsabrechnung März 2026")[0] == kennung
+    assert lesen.personalnummer("Personal-Nr. 4712")[0] != kennung
+    assert lesen.personalnummer("Gehaltsabrechnung März 2026\nPersonengruppe 101") == ("", "")
+
+
+def test_betraege_rund_um_den_auszahlungsbetrag():
+    r = lesen.abrechnung_lesen(AUSZAHLUNG_DARUNTER, "", "2026-03-28", HEUTE)
+    assert 2650.4 in r["kandidaten"] and r["monat"] == "2026-03" and r["pnr_ende"] == "11"
+
+
+def test_auszahlung_weit_weg_vom_netto_faellt_weg():
+    werte = {"brutto": 4000.0, "netto": 2700.0, "auszahlung": 350.0}
+    quelle = {k: "spalte" for k in werte}
+    lesen._plausibel(werte, quelle)
+    assert "auszahlung" not in werte and "auszahlung" not in quelle
+    werte = {"brutto": 4000.0, "netto": 2700.0, "auszahlung": 2650.4}
+    lesen._plausibel(werte, {k: "zeile" for k in werte})
+    assert werte["auszahlung"] == 2650.4

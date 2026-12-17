@@ -17,7 +17,9 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   „Abrechnung der Brutto-Netto-Bezüge“, der Reihe nach). Typische Lesefehler gescannter Abrechnungen werden toleriert
   („Stever-Brutto“, „Nettoentgeit“, „9.999.99 EUR“). Falsch Gelesenes lässt sich je Dokument korrigieren (✎).
 - **Arbeitgeber:** der Korrespondent in Paperless. Heißt er nur allgemein („Arbeitgeber“, „Lohnabrechnung“ …), benennt
-  ihn der Absender der Gutschrift, die genau zur Auszahlung passt.
+  ihn der Absender der Gutschrift, die genau zur Auszahlung passt. Stehen beim selben Arbeitgeber verschiedene
+  **Personalnummern** (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe („Pers.-Nr. …12“ – nur die
+  letzten zwei Ziffern; gespeichert wird nur eine Prüfsumme der Nummer).
 
 ## Was die Karte zeigt
 
@@ -47,7 +49,8 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   Suchwort des Arbeitgebers. Ist der Absender über eine passende Auszahlung bekannt, wird jeder Monat ab seiner ersten
   Gutschrift erwartet. Gehaltseingänge, zu denen keine Abrechnung passt, stehen als Hinweis oben („Gehaltseingänge
   ohne Abrechnung in Paperless“). Passt die Auszahlung (sonst das
-  Netto) genau → ✓; sonst „weicht ab“. Eine Gutschrift in einem Monat ohne Abrechnung steht beim fehlenden Monat. Vor
+  Netto) genau → ✓; sonst „weicht ab“. Passt einer der Beträge rund um „Auszahlungsbetrag“ auf den Cent zu einer
+  Gutschrift, gilt er als Auszahlung (grünes Bank-Häkchen) – so stimmen auch schlecht gelesene Scans. Eine Gutschrift in einem Monat ohne Abrechnung steht beim fehlenden Monat. Vor
   der ersten gefundenen Gutschrift wird nicht verglichen.
 - **Jahreswerte** auf den Abrechnungen werden mit der Summe der Monate verglichen, wenn alle Monate ab Januar da sind.
 
