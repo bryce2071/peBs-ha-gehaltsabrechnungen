@@ -341,3 +341,30 @@ def test_zwei_personalnummern_beim_selben_arbeitgeber():
         for m in ("2026-01", "2026-02", "2026-03"):
             assert zeile(erg, m, key)["konto"]["status"] == "ok"
     assert erg["fremde"] == []
+
+
+def test_allgemeiner_korrespondent_mehrere_arbeitgeber_wird_gefragt():
+    """„Arbeitgeber“ in Paperless, die Gutschriften kommen aber von zwei Firmen: was zu keiner passt, wird nicht geraten,
+    sondern im Assistenten zugeordnet – bis dahin erwartet die Reihe „Arbeitgeber unklar“ keine Monate."""
+    docs = [abrechnung(1, "2026-01", ag="Arbeitgeber", netto=2700.0),
+            abrechnung(2, "2026-02", ag="Arbeitgeber", brutto=2000.0, netto=1500.0),
+            abrechnung(3, "2026-03", ag="Arbeitgeber", netto=999.0)]
+    gehalt = [gutschrift(f"a{m}", f"2026-{m:02d}-27", 2700.0, "ACME WERKE GMBH") for m in range(1, 7)]
+    gehalt += [gutschrift(f"b{m}", f"2026-{m:02d}-15", 1500.0, "Beispiel Druck GmbH") for m in range(1, 7)]
+    konto = {"da": True, "gehalt": gehalt, "je_ag": {}}
+    erg = logik.auswerten(docs, sp_leer(), konto, HEUTE)
+    reihen = {a["key"]: a for a in erg["arbeitgeber"]}
+    assert set(reihen) == {"acme-werke", "beispiel-druck", "arbeitgeber"}
+    u = reihen["arbeitgeber"]
+    assert u["name"] == "Arbeitgeber unklar" and [x["key"] for x in u["unklar"]] == ["acme-werke", "beispiel-druck"]
+    assert [z["status"] for z in erg["zeilen"] if z["ag"] == "arbeitgeber"] == ["da"]
+    e = eintrag(erg, "pruefen", "d:3:arbeitgeber")
+    assert [a["key"] for a in e["aktionen"]] == ["ag=acme-werke", "ag=beispiel-druck", "ignorieren"]
+    sp = sp_leer()
+    assert logik.entscheiden(sp, erg, "pruefen", "d:3:arbeitgeber", "ag=gibt-es-nicht", {}, "x")["ok"] is False
+    r = logik.entscheiden(sp, erg, "pruefen", "d:3:arbeitgeber", "ag=beispiel-druck", {}, "2026-12-17T10:00:00")
+    assert r["ok"] and "Beispiel Druck" in r["text"]
+    erg2 = logik.auswerten(docs, sp, konto, HEUTE)
+    assert {a["key"] for a in erg2["arbeitgeber"]} == {"acme-werke", "beispiel-druck"}
+    assert zeile(erg2, "2026-03", "beispiel-druck")["status"] == "da"
+    assert eintrag(erg2, "pruefen", "d:3:arbeitgeber") is None

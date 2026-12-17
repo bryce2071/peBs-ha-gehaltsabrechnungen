@@ -309,6 +309,10 @@ def _arbeitgeber_festlegen(docs: list[dict[str, Any]], sp: dict[str, Any]) -> No
             key, name = next(iter(je_roh[d["ag_roh"]])), ""
         else:
             key, name = d["ag_roh"], d.get("korrespondent") or ""
+            # Allgemeiner Korrespondent, die passenden Gutschriften kommen aber von mehreren Arbeitgebern: nicht raten,
+            # sondern fragen (Assistent „Zu entscheiden“) – bis dahin werden für diese Reihe keine Monate erwartet
+            if len(je_roh.get(d["ag_roh"], ())) > 1 and d.get("art") != "ignorieren":
+                d["ag_unklar"] = sorted({ag_aufloesen(sp, p) for p in je_roh[d["ag_roh"]]})
         d["ag_basis"], d["ag_name"] = key, name
     # Mehrere Personalnummern beim selben Arbeitgeber (z. B. zwei Personen im Haushalt): je Nummer eine eigene Reihe.
     # Abrechnungen ohne lesbare Nummer kommen zur Nummer mit der ähnlichsten üblichen Auszahlung.
@@ -509,6 +513,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         bank_namen = sorted({txt(g.get("gegenpartei"), 80) for g in gehalt.values() if _partei(g) in bank})
         docs = [d for d in abrechnungen if d["ag"] == key and monat_ok(d.get("monat"))]
         lstb = [d for d in bescheinigungen if d["ag"] == key]
+        unklar = sorted({k for d in [*docs, *lstb] for k in d.get("ag_unklar") or [] if k != key})
         info: dict[str, Any] = {
             "key": key, "name": name, "paperless_name": paperless_name, "person": e["person"], "aus": e["aus"],
             "beginn": e["beginn"], "ende": e["ende"], "zahlung": e["zahlung"], "gleich": e["gleich"],
@@ -569,6 +574,9 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         if doc_monate:
             bis = max(bis, doc_monate[-1])
         alle_monate = sorted(set(monate_zwischen(start, bis)) | set(doc_monate)) if start else list(doc_monate)
+        if unklar:
+            info["unklar"], info["name"], info["ende_vermutet"] = unklar, e["name"] or "Arbeitgeber unklar", ""
+            alle_monate = [m for m in doc_monate if monat_zeile[m]["gezaehlt"]]
         # Zeilen
         fehlt = 0
         for m in alle_monate:
@@ -611,9 +619,17 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
                 "sonder": sum(1 for d in gez if d.get("art") == "sonder"),
             }
             eintrag["lstb"] = _lstb_vergleich(int(j), lstb, s, e, heute, bool(gez))
+            if unklar and eintrag["lstb"].get("status") in ("fehlt", "kommt"):
+                eintrag["lstb"] = {"status": "keine"}
             eintrag["jahreswerte"] = _jahreswerte_pruefen(j, monat_zeile, e, start)
             summen[key][j] = eintrag
         arbeitgeber.append(info)
+
+    # Bei „Arbeitgeber unklar“: die in Frage kommenden Arbeitgeber mit Namen
+    namen_je_key = {a["key"]: a["name"] for a in arbeitgeber}
+    for a in arbeitgeber:
+        if a.get("unklar"):
+            a["unklar"] = [{"key": k, "name": namen_je_key[k]} for k in a["unklar"] if k in namen_je_key]
 
     # Summen über alle (nicht ausgeblendeten) Arbeitgeber
     gesamt: dict[str, dict[str, Any]] = {}
@@ -898,6 +914,21 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                                          {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
                                           "icon": "mdi:file-hidden"}]})
     for d in wirksam:
+        kandidaten = [k for k in d.get("ag_unklar") or [] if k in namen and k != d.get("ag")]
+        if not kandidaten or d.get("art") == "ignorieren":
+            continue
+        lstb = d.get("doc_art") == "lstb"
+        was = (f"Lohnsteuerbescheinigung {d.get('jahr') or ''}".strip() if lstb else
+               f"Gehaltsabrechnung {monat_name(d['monat'])}" if monat_ok(d.get("monat")) else d.get("titel") or "Dokument")
+        pruefen.append({"id": f"d:{d['id']}:arbeitgeber", "datum": str(d.get("datum") or "")[:10] or None,
+                        "titel": f"Arbeitgeber? {was}", "unter": d.get("titel") or "", "paperless_id": d["id"],
+                        "hinweis": "In Paperless steht nur ein allgemeiner Korrespondent, und die Gehaltseingänge im "
+                                   "Konto kommen von mehreren Arbeitgebern – zu welchem gehört das Dokument?",
+                        "aktionen": [*({"key": f"ag={k}", "name": namen[k], "icon": "mdi:office-building-outline"}
+                                       for k in kandidaten),
+                                     {"key": "ignorieren", "icon": "mdi:file-hidden",
+                                      "name": "Keine Lohnsteuerbescheinigung" if lstb else "Keine Gehaltsabrechnung"}]})
+    for d in wirksam:
         if d.get("doc_art") == "lstb" and not d.get("jahr") and d.get("art") != "ignorieren":
             pruefen.append({"id": f"d:{d['id']}:jahr", "titel": f"Jahr fehlt: {d.get('titel') or 'Bescheinigung'}",
                             "unter": "Lohnsteuerbescheinigung", "paperless_id": d["id"],
@@ -1138,6 +1169,12 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
         if aktion == "wiederherstellen":
             korrektur_setzen(sp, {"paperless_id": pid, "art": ""}, zeit)
             return {"ok": True, "text": "Zählt wieder."}
+        if aktion.startswith("ag="):
+            ziel = next((a for a in erg.get("arbeitgeber") or [] if a["key"] == aktion[3:] and not a.get("unklar")), None)
+            if not ziel:
+                return {"ok": False, "fehler": "Diesen Arbeitgeber gibt es nicht (mehr)."}
+            r = korrektur_setzen(sp, {"paperless_id": pid, "arbeitgeber": ziel["key"]}, zeit)
+            return {**r, "text": f"Zu {ziel['name']} gelegt."} if r.get("ok", True) else r
         return {"ok": False, "fehler": "Unbekannte Aktion."}
     return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht (mehr)."}
 

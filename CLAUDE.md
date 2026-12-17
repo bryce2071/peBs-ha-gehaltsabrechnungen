@@ -36,6 +36,9 @@
     die Nummer selbst wird nie gespeichert; mehrere Nummern beim selben Arbeitgeber → Reihen `<key>~<prüfsumme>`
     (`_arbeitgeber_festlegen`), Gutschriften desselben Absenders an die Reihe mit der ähnlichsten Auszahlung
     (`_reihe_fuer`).
+  - Ab 1.3.0: Allgemeiner Korrespondent mit Gutschriften von mehreren Absendern → nicht zuordenbare Dokumente bekommen
+    `ag_unklar` (Kandidaten); ihre Reihe hat `unklar` (Name „Arbeitgeber unklar“), erwartet keine Monate und keine
+    Bescheinigung; Entscheidung `d:<id>:arbeitgeber` mit Aktionen `ag=<key>` (setzt die Korrektur `arbeitgeber`).
   - `logik.py` – `auswerten` (Arbeitgeber: `_bank_zuordnen` – Absender der genau passenden Gutschrift, `_arbeitgeber_festlegen` – von Hand, Korrespondent oder bei `ALLGEMEIN` der Absender; Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).

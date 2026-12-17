@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2351,10 +2351,18 @@
       const summe = zeilen.length ? `<div class="zeile summe"><span>Σ</span><span></span><span class="z">${eur(ok(w.brutto) ? w.brutto : w.steuer_brutto, 0)}</span><span class="z c-s">${eur(w.steuern, 0)}</span><span class="z c-v">${eur(w.sozial, 0)}</span><span class="z c-n">${eur(w.netto, 0)}</span><span class="z">${eur(w.auszahlung, 0)}</span><span></span></div>` : "";
       return `<div class="ag ${a.aus ? "aus" : ""}">
         <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}</div>
-        ${this._kontoNotiz(a)}
+        ${this._unklarNotiz(a)}${a.unklar ? "" : this._kontoNotiz(a)}
         <div class="tabelle">${kopfzeile}${zeilen.map((z) => this._zeileHtml(z)).join("")}${summe}</div>
         ${this._lstbHtml(a, s.lstb)}
       </div>`;
+    }
+
+    _unklarNotiz(a) {
+      if (!a.unklar) return "";
+      const namen = (a.unklar || []).map((x) => `„${esc(x.name)}“`).join(" oder ");
+      return `<div class="hinweis" style="margin:0 12px 6px"><ha-icon icon="mdi:office-building-marker-outline" style="color:${ORANGE}"></ha-icon><div>
+        <div>In Paperless steht nur „${esc(a.paperless_name || "Arbeitgeber")}“ – die Gehaltseingänge im Konto kommen aber von ${namen}. Zu welchem gehören diese Dokumente? Bis zur Zuordnung werden hier keine Monate erwartet.</div>
+        <div class="knoepfe">${this._assistentDa() ? `<button class="k haupt" data-aktion="zumAssistenten|pruefen"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten zuordnen</button>` : ""}<span class="klein">oder Zeile antippen › Korrigieren › Arbeitgeber</span></div></div></div>`;
     }
 
     _kontoNotiz(a) {
@@ -2448,13 +2456,14 @@
     _korrekturFormHtml(d, z) {
       const w = this._form.werte;
       const arten = Object.entries(this._d.arten || {});
-      const ags = this._d.arbeitgeber || [];
+      const ags = (this._d.arbeitgeber || []).filter((a) => !a.unklar);
+      const offenAg = !ags.some((a) => a.key === w.arbeitgeber);
       const hatHand = (d.hand || []).length || d.monat_quelle === "hand" || d.art_hand;
       return `<div class="form"><h4><ha-icon icon="mdi:pencil-outline"></ha-icon>Korrigieren</h4>
         <div class="feld">
           <label><span>Abrechnungsmonat (JJJJ-MM)</span><input data-f="monat" value="${esc(w.monat)}" placeholder="2026-03" inputmode="numeric"></label>
           <label><span>Art</span><select data-f="art">${arten.map(([k, n]) => `<option value="${k}"${w.art === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
-          ${ags.length > 1 ? `<label><span>Arbeitgeber</span><select data-f="arbeitgeber">${ags.map((a) => `<option value="${esc(a.key)}"${w.arbeitgeber === a.key ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : ""}
+          ${ags.length > 1 || (ags.length && offenAg) ? `<label><span>Arbeitgeber</span><select data-f="arbeitgeber">${offenAg ? `<option value="" selected>– bitte wählen –</option>` : ""}${ags.map((a) => `<option value="${esc(a.key)}"${w.arbeitgeber === a.key ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : ""}
         </div>
         <div class="feld">${this._d.felder.map((f) => `<label><span>${esc(f.name)}</span><input data-f="w_${f.key}" value="${esc(w[`w_${f.key}`])}" inputmode="decimal" placeholder="–"></label>`).join("")}</div>
         <label class="haken"><input type="checkbox" data-f="leeren" ${w.leeren ? "checked" : ""}> Leere Felder heißen „gibt es nicht“ (sonst gilt dort, was gelesen wurde)</label>
@@ -2541,7 +2550,7 @@
         <div class="klein" style="margin-top:6px">Gelesen werden: ${typen ? esc(typen) : "noch kein passender Dokumenttyp gefunden"} – dazu Dokumente ohne Typ, deren Titel nach Gehaltsabrechnung oder Lohnsteuerbescheinigung klingt.
           ${kt.aus ? "Kontoabgleich aus." : kt.da ? `Konto: ${kt.gutschriften || 0} Gutschriften gefunden, ${kt.zugeordnet || 0} passen genau.` : "peBs Kontoauszüge ist nicht da – ohne Kontoabgleich."}</div>
         <h4><ha-icon icon="mdi:office-building-outline"></ha-icon>Arbeitgeber</h4>
-        ${(this._d.arbeitgeber || []).map((a) => this._agEinstHtml(a)).join("")}
+        ${(this._d.arbeitgeber || []).filter((a) => !a.unklar).map((a) => this._agEinstHtml(a)).join("")}
         ${this._hilfe("einst", "Was bedeuten die Einstellungen?", [
           "<b>Nur Administratoren</b>: Gehaltsdaten sehen und ändern nur Benutzer mit Administratorrechten – für alle anderen meldet die Karte „nur für Administratoren“. Der Sensor zeigt nur die Zahl der fehlenden Abrechnungen, keine Beträge.",
           "<b>Beginn und Ende</b> je Arbeitgeber legen fest, welche Monate erwartet werden. Ohne Beginn zählt die erste Abrechnung in Paperless. Kommt drei fällige Monate lang weder Abrechnung noch Gutschrift, fragt der Assistent, ob die Beschäftigung beendet ist.",
@@ -2597,7 +2606,7 @@
         "<b>Hochladen</b> immer über den peBs Assistenten (Knopf oben oder in der Zeile) – nach der Texterkennung legt er die Abrechnung in Paperless ab, und sie zählt hier mit. Was direkt in Paperless landet, zählt genauso.",
         "<b>Vollständig?</b> Je Arbeitgeber wird jeder Monat vom Beginn bis heute erwartet. Fehlend heißt: keine Abrechnung, 20 Tage nach Monatsende. Fehlende Monate stehen auch im Assistenten unter „Zu entscheiden“ – dort hochladen oder „gibt es nicht“ (z. B. Elternzeit).",
         "<b>Mehrere im Monat:</b> Eine Korrektur ersetzt den Monat, eine Sonderzahlung zählt dazu, doppelt Abgelegtes zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur Entscheidung in den Assistenten.",
-        "<b>Arbeitgeber:</b> der Korrespondent in Paperless – heißt er nur allgemein (z. B. „Arbeitgeber“), benennt ihn der Absender der passenden Gehaltsgutschrift im Konto. Von dessen erster Gutschrift an wird jeder Monat erwartet. Gehaltseingänge ohne passende Abrechnung stehen oben unter „Gehaltseingänge ohne Abrechnung“.",
+        "<b>Arbeitgeber:</b> der Korrespondent in Paperless – heißt er nur allgemein (z. B. „Arbeitgeber“), benennt ihn der Absender der passenden Gehaltsgutschrift im Konto. Von dessen erster Gutschrift an wird jeder Monat erwartet. Gehaltseingänge ohne passende Abrechnung stehen oben unter „Gehaltseingänge ohne Abrechnung“. Gehören Abrechnungen mit allgemeinem Korrespondenten laut Konto zu mehreren Arbeitgebern, wird nicht geraten: die nicht zuordenbaren stehen unter „Arbeitgeber unklar“ und im Assistenten unter „Zu entscheiden“ – einmal zuordnen, dann zählen sie beim richtigen Arbeitgeber.",
         "<b>Personalnummern:</b> Stehen beim selben Arbeitgeber verschiedene Personalnummern (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe – „(Pers.-Nr. …12)“ zeigt nur die letzten zwei Ziffern. Name und Person je Reihe im Zahnrad; eine falsch einsortierte Abrechnung über Korrigieren › Arbeitgeber umhängen.",
         "<b>Konto:</b> Die Auszahlung (sonst das Netto) wird mit den Gutschriften in peBs Kontoauszüge verglichen – <ha-icon icon=\"mdi:bank-check\" style=\"--mdc-icon-size:15px;color:var(--success-color,#43a047)\"></ha-icon> passt, <ha-icon icon=\"mdi:bank-remove\" style=\"--mdc-icon-size:15px;color:#f47230\"></ha-icon> weicht ab, <ha-icon icon=\"mdi:bank-transfer-in\" style=\"--mdc-icon-size:15px;color:var(--error-color,#db4437)\"></ha-icon> Gutschrift ohne Abrechnung. Passt ein Betrag rund um „Auszahlungsbetrag“ auf den Cent zu einer Gutschrift, gilt er als Auszahlung (grünes Bank-Häkchen an der Auszahlung) – so stimmen auch schlecht gelesene Scans.",
         "<b>Jahressummen</b> oben je Jahr (Kopieren für die Steuererklärung) und unter jedem Arbeitgeber (Σ). Mit der Lohnsteuerbescheinigung wird die Summe Zeile für Zeile verglichen; stehen auf den Abrechnungen Jahreswerte, werden auch die geprüft.",

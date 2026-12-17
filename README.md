@@ -17,7 +17,9 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   „Abrechnung der Brutto-Netto-Bezüge“, der Reihe nach). Typische Lesefehler gescannter Abrechnungen werden toleriert
   („Stever-Brutto“, „Nettoentgeit“, „9.999.99 EUR“). Falsch Gelesenes lässt sich je Dokument korrigieren (✎).
 - **Arbeitgeber:** der Korrespondent in Paperless. Heißt er nur allgemein („Arbeitgeber“, „Lohnabrechnung“ …), benennt
-  ihn der Absender der Gutschrift, die genau zur Auszahlung passt. Stehen beim selben Arbeitgeber verschiedene
+  ihn der Absender der Gutschrift, die genau zur Auszahlung passt. Kommen diese Gutschriften von mehreren Firmen, wird
+  für die übrigen Abrechnungen nicht geraten: sie stehen unter **„Arbeitgeber unklar“** (dort werden keine Monate
+  erwartet) und im Assistenten unter „Zu entscheiden“ zum Zuordnen. Stehen beim selben Arbeitgeber verschiedene
   **Personalnummern** (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe („Pers.-Nr. …12“ – nur die
   letzten zwei Ziffern; gespeichert wird nur eine Prüfsumme der Nummer).
 
