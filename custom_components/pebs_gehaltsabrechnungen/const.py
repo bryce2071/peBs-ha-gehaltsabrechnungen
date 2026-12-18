@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -41,6 +41,8 @@ LESEN_DIENST = "werte_lesen"
 LESEN_EREIGNIS = "pebs_assistent_werte_gelesen"
 LESEN_MAX_JE_LAUF = 12  # so viele Dokumente gehen je Lauf höchstens neu an Claude
 LESEN_NACHLAUF_S = 5  # nach der Meldung des Assistenten so lange warten, dann die Werte holen
+# „Dokument überall löschen“ (ab 1.7.0): über peBs Assistent ab 1.54.0 – Paperless (Papierkorb), Assistent, Drive
+LOESCHEN_DIENST = "ueberall_loeschen"
 ZEITLIMIT_S = 60
 
 # Takt

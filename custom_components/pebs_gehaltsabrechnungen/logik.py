@@ -201,6 +201,8 @@ def _korrektur_sauber(k: dict[str, Any]) -> dict[str, Any]:
         aus["arbeitgeber"] = txt(k.get("arbeitgeber"), 60)
     if str(k.get("jahr") or "").isdigit():
         aus["jahr"] = int(k["jahr"])
+    if k.get("ohne_werte") is True:  # ab 1.7.0: „Ignorieren“ – zählt ohne Beträge, keine Frage mehr
+        aus["ohne_werte"] = True
     werte = {}
     for f, v in (k.get("werte") or {}).items():
         if f in FELDER:
@@ -254,6 +256,7 @@ def _wirksam(dok: dict[str, Any], sp: dict[str, Any]) -> dict[str, Any]:
         d["art_hand"] = True
     if k.get("jahr") and dok.get("doc_art") == "lstb":
         d["jahr"], d["jahr_quelle"] = k["jahr"], "hand"
+    d["ohne_werte"] = bool(k.get("ohne_werte"))
     d["ag_hand"] = k.get("arbeitgeber") or ""
     d["ag_roh"] = ag_schluessel(dok.get("korrespondent"))
     d["ag"] = ag_aufloesen(sp, d["ag_hand"] or d["ag_roh"])
@@ -712,7 +715,7 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:
     return {k: d.get(k) for k in ("id", "titel", "datum", "url", "art", "zaehlt", "grund", "werte", "jahr",
                                    "monat", "monat_quelle", "quelle", "hand", "leer", "konto", "korrespondent",
-                                   "art_hand", "bank_name", "ag_hand", "auszahlung_konto")
+                                   "art_hand", "bank_name", "ag_hand", "auszahlung_konto", "ohne_werte")
             if d.get(k) not in (None, "", [], {})}
 
 
@@ -817,11 +820,25 @@ def _abrechnungen_felder(dokumente: list[dict[str, Any]], gutschriften: list[dic
     return aus
 
 
+LEER_GRUND = "Kein Text in Paperless (Scan ohne Texterkennung oder PDF mit Passwort?)."
+
+
+def _loeschen_knopf(d: dict[str, Any], monat: bool = True) -> list[dict[str, Any]]:
+    """Ab 1.7.0: „Dokument überall löschen“ – über peBs Assistent (ab 1.54.0, Dienst ueberall_loeschen). Die Karte des
+    Assistenten fragt vorher nach (frage); erst nach „Ja“ kommt assistent_entscheiden mit aktion loeschen."""
+    folge = " Fehlt der Monat danach, steht er unter „Fehlende Gehaltsabrechnungen“." if monat else ""
+    return [{"key": "loeschen", "name": "Dokument überall löschen", "icon": "mdi:delete-outline",
+             "frage": f"„{_was(d)}“ überall löschen? Das Dokument kommt in Paperless in den Papierkorb (dort "
+                      "wiederherstellbar) und verschwindet im peBs Assistenten samt der Datei, die er in Synology Drive "
+                      f"abgelegt hat.{folge}"}]
+
+
 def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], summen: dict[str, Any],
             ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date,
             lesen: dict[str, Any] | None = None, einst: dict[str, Any] | None = None) -> dict[str, Any]:
     lesen = lesen or {}
     da = bool((einst or {}).get("lesen_da", True))  # peBs Assistent mit „Werte lesen“ ist da (ab 1.4.0)
+    loeschen_da = bool((einst or {}).get("loeschen_da"))  # peBs Assistent kann überall löschen (ab 1.54.0)
     namen = {a["key"]: a["name"] for a in arbeitgeber}
     aus = {a["key"] for a in arbeitgeber if a["aus"]}
     fehlt: list[dict[str, Any]] = []
@@ -924,12 +941,15 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
         pruefen.append({"id": f"d:{d['id']}:monat", "datum": str(d.get("datum") or "")[:10] or None,
                         "titel": f"Monat fehlt: {d.get('titel') or 'Gehaltsabrechnung'}", "unter": "Abrechnungsmonat?",
                         "paperless_id": d["id"],
+                        **({"hinweis": LEER_GRUND} if d.get("leer") else {}),
                         "felder": [{"key": "monat", "name": "Abrechnungsmonat (JJJJ-MM)", "typ": "text", "pflicht": True,
                                     "wert": ""}],
                         "aktionen": [{"key": "monat", "name": "Monat speichern", "icon": "mdi:calendar-check",
                                       "formular": True, "haupt": True},
                                      {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
-                                      "icon": "mdi:file-hidden"}]})
+                                      "icon": "mdi:file-hidden"},
+                                     # nicht lesbar (ab 1.7.0): auch hier überall löschen
+                                     *(_loeschen_knopf(d, monat=False) if loeschen_da and d.get("leer") else [])]})
     for d in wirksam:
         if d.get("doc_art") != "abrechnung" or d.get("art") == "ignorieren" or not monat_ok(d.get("monat")):
             if d.get("art") == "ignorieren" and d.get("art_hand"):
@@ -950,8 +970,14 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                                           "formular": True, "haupt": True}]})
         stand = lesen.get(str(d["id"])) or {}
         if not any(f in w for f in ("brutto", "steuer_brutto", "netto", "auszahlung")) and not _vorschlag_offen(stand):
-            grund = "Kein Text in Paperless (Scan ohne Texterkennung?)" if d.get("leer") else \
-                "Die Beträge ließen sich nicht lesen – bitte eintragen."
+            if d.get("ohne_werte"):  # ab 1.7.0: „Ignorieren“ – zählt ohne Beträge, steht nur noch unter „Verworfen“
+                verworfen_p.append({"id": f"d:{d['id']}:werte", "datum": str(d.get("datum") or "")[:10] or None,
+                                    "titel": f"Beträge nicht lesbar: {monat_name(d['monat'])}",
+                                    "unter": "ignoriert – zählt ohne Beträge", "paperless_id": d["id"],
+                                    "aktionen": [{"key": "wieder_fragen", "name": "Wieder fragen", "icon": "mdi:restore",
+                                                  "haupt": True}]})
+                continue
+            grund = LEER_GRUND if d.get("leer") else "Die Beträge ließen sich nicht lesen – bitte eintragen."
             pruefen.append({"id": f"d:{d['id']}:werte", "datum": str(d.get("datum") or "")[:10] or None,
                             "titel": f"Beträge nicht lesbar: {monat_name(d['monat'])}", "unter": namen.get(d["ag"], ""),
                             "paperless_id": d["id"],
@@ -961,8 +987,11 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                             "aktionen": [{"key": "werte", "name": "Speichern", "icon": "mdi:content-save-outline",
                                           "formular": True, "haupt": True},
                                          *_lesen_knopf(stand, da),
+                                         {"key": "ohne_werte", "name": "Ignorieren (ohne Beträge)",
+                                          "icon": "mdi:eye-off-outline"},
                                          {"key": "ignorieren", "name": "Keine Gehaltsabrechnung",
-                                          "icon": "mdi:file-hidden"}]})
+                                          "icon": "mdi:file-hidden"},
+                                         *(_loeschen_knopf(d) if loeschen_da else [])]})
     for d in wirksam:
         kandidaten = [k for k in d.get("ag_unklar") or [] if k in namen and k != d.get("ag")]
         if not kandidaten or d.get("art") == "ignorieren":
@@ -1010,7 +1039,18 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                  "Claude gelesen“: Claude hat einen Scan angesehen und schlägt die Werte vor – mit dem Dokument "
                  "vergleichen, bei Bedarf ändern und übernehmen. „Dokument anzeigen“ zeigt die Abrechnung bzw. "
                  "Bescheinigung im Eintrag – bei einer abweichenden Gutschrift die Abrechnung des Monats, darunter "
-                 "die Gutschrift mit ihrem Buchungstext; bei zwei Abrechnungen in einem Monat jede in ihrer Zeile.",
+                 "die Gutschrift mit ihrem Buchungstext; bei zwei Abrechnungen in einem Monat jede in ihrer Zeile.\n"
+                 "„Beträge nicht lesbar“ – „Speichern“: Brutto, Netto und Auszahlung selbst eintragen. „Ignorieren "
+                 "(ohne Beträge)“: Der Monat zählt als da, nur fehlen seine Beträge in den Summen; die Frage kommt "
+                 "nicht wieder (zurückholen unter „Verworfen“ mit „Wieder fragen“). „Keine Gehaltsabrechnung“: Das "
+                 "Dokument zählt gar nicht.\n"
+                 "„Dokument überall löschen“ (bei nicht lesbaren Dokumenten): Nach einer Rückfrage kommt es in "
+                 "Paperless in den Papierkorb (dort wiederherstellbar) und verschwindet im peBs Assistenten samt der "
+                 "Datei, die er in Synology Drive abgelegt hat. Fehlt der Monat danach, steht er unter „Fehlende "
+                 "Gehaltsabrechnungen“ – dort lässt sich eine lesbare Fassung hochladen.\n"
+                 "Ein PDF mit Passwort können weder Paperless noch Claude lesen: Beträge selbst eintragen (im neuen "
+                 "Fenster fragt der Browser meist nach dem Passwort), eine Fassung ohne Passwort hochladen und diese "
+                 "löschen – oder ignorieren.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,
@@ -1057,6 +1097,11 @@ def korrektur_setzen(sp: dict[str, Any], d: dict[str, Any], zeit: str) -> dict[s
             k["jahr"] = int(d["jahr"])
         else:
             k.pop("jahr", None)
+    if "ohne_werte" in d:
+        if d.get("ohne_werte") is True or str(d.get("ohne_werte")).lower() in ("true", "1", "ja"):
+            k["ohne_werte"] = True
+        else:
+            k.pop("ohne_werte", None)
     if isinstance(d.get("werte"), dict):
         from .lesen import zahl_lesen  # noqa: PLC0415 – vermeidet einen Kreis beim Laden
 
@@ -1077,7 +1122,9 @@ def korrektur_setzen(sp: dict[str, Any], d: dict[str, Any], zeit: str) -> dict[s
             k["werte"] = werte
         else:
             k.pop("werte", None)
-    k = {**_korrektur_sauber(k), "geaendert": zeit} if _korrektur_sauber(k) else {}
+    # nur „geändert“ übrig (alles zurückgenommen) → keine Korrektur mehr
+    sauber = _korrektur_sauber({x: v for x, v in k.items() if x != "geaendert"})
+    k = {**sauber, "geaendert": zeit} if sauber else {}
     if k:
         if len(sp["korrekturen"]) >= MAX_KORREKTUREN and pid not in sp["korrekturen"]:
             return {"ok": False, "fehler": "Zu viele Korrekturen gespeichert."}
@@ -1245,6 +1292,15 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
         if aktion == "ignorieren":
             korrektur_setzen(sp, {"paperless_id": pid, "art": "ignorieren"}, zeit)
             return {"ok": True, "text": "Zählt nicht mehr."}
+        if aktion == "ohne_werte":  # ab 1.7.0: „Ignorieren (ohne Beträge)“
+            r = korrektur_setzen(sp, {"paperless_id": pid, "ohne_werte": True}, zeit)
+            return {**r, "text": "Ignoriert – der Monat zählt ohne Beträge, die Frage kommt nicht wieder "
+                                 "(zurückholen unter „Verworfen“)."} if r.get("ok", True) else r
+        if aktion == "wieder_fragen":
+            r = korrektur_setzen(sp, {"paperless_id": pid, "ohne_werte": False}, zeit)
+            return {**r, "text": "Wird wieder gefragt."} if r.get("ok", True) else r
+        if aktion == "loeschen" and teile[2] in ("werte", "monat"):  # ab 1.7.0: löscht der Kern über den Assistenten
+            return {"ok": True, "loeschen": int(pid)}
         if aktion == "wiederherstellen":
             korrektur_setzen(sp, {"paperless_id": pid, "art": ""}, zeit)
             return {"ok": True, "text": "Zählt wieder."}
@@ -1322,7 +1378,7 @@ def _vorschlag_offen(st: dict[str, Any]) -> bool:
 
 def braucht_lesen(d: dict[str, Any]) -> bool:
     """Lohnt es, Claude den Scan lesen zu lassen? (wirksames Dokument; von Hand Eingetragenes bleibt)"""
-    if d.get("art") == "ignorieren" or d.get("hand"):
+    if d.get("art") == "ignorieren" or d.get("hand") or d.get("ohne_werte"):
         return False
     w = d.get("werte") or {}
     if d.get("doc_art") == "lstb":

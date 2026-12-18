@@ -60,7 +60,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _ausfuehren(call: ServiceCall) -> ServiceResponse:
         kern = await _erlaubt(hass, call)
-        return await kern.async_dienst(call.service, dict(call.data))
+        return await kern.async_dienst(call.service, dict(call.data), call.context)
 
     for name in DIENSTE:
         hass.services.async_register(

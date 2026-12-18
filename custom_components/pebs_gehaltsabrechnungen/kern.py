@@ -12,6 +12,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -33,6 +34,7 @@ from .const import (
     LESEN_EREIGNIS,
     LESEN_MAX_JE_LAUF,
     LESEN_NACHLAUF_S,
+    LOESCHEN_DIENST,
     LESER_VERSION,
     LSTB_NAMEN,
     NACHFRIST_TAGE,
@@ -230,6 +232,7 @@ class Kern:
         sp = {k: copy.deepcopy(self.sp[k]) for k in ("einstellungen", "arbeitgeber", "korrekturen", "lesen")}
         sp["gelesen"] = {}
         sp["einstellungen"]["lesen_da"] = self._lesen_da()  # nur für die Auswertung, nicht gespeichert
+        sp["einstellungen"]["loeschen_da"] = self._loeschen_da()
         erg = await self.hass.async_add_executor_job(
             logik.auswerten, copy.deepcopy(self._dokumente()), sp, copy.deepcopy(self.konto), dt_util.now().date())
         if nr == self._rechnung:  # inzwischen neu gerechnet – das Neuere gilt
@@ -239,6 +242,36 @@ class Kern:
 
     def _lesen_da(self) -> bool:
         return self.hass.services.has_service(ASSISTENT_DOMAIN, LESEN_DIENST)
+
+    def _loeschen_da(self) -> bool:
+        return self.hass.services.has_service(ASSISTENT_DOMAIN, LOESCHEN_DIENST)
+
+    async def _loeschen(self, pid: int, kontext: Any = None) -> dict[str, Any]:
+        """„Dokument überall löschen“ (ab 1.7.0): Die Integration liest selbst nur – gelöscht wird über peBs Assistent
+        (ab 1.54.0, Dienst ueberall_loeschen: Paperless-Papierkorb, Einträge im Assistenten samt Datei in Drive), mit
+        dem Benutzer, der den Knopf gedrückt hat (nur Administratoren). Danach ist das Dokument hier sofort vergessen
+        (Leseergebnis, Korrekturen, „Claude liest“) – ohne auf das nächste Lesen von Paperless zu warten."""
+        if not self._loeschen_da():
+            return {"ok": False, "fehler": "Löschen geht über peBs Assistent ab Version 1.54.0 – bitte den Assistenten "
+                                           "aktualisieren."}
+        try:
+            r = await self.hass.services.async_call(ASSISTENT_DOMAIN, LOESCHEN_DIENST,
+                                                    {"paperless_id": int(pid), "herkunft": DOMAIN}, blocking=True,
+                                                    context=kontext, return_response=True)
+        except Unauthorized:
+            return {"ok": False, "fehler": "Löschen dürfen nur Administratoren."}
+        except Exception as err:  # noqa: BLE001 – der Assistent startet gerade neu o. Ä.
+            _LOGGER.warning("%s: Dokument %s nicht gelöscht: %s", NAME, pid, err)
+            return {"ok": False, "fehler": f"Nicht gelöscht: {err}"}
+        r = r or {}
+        if not r.get("ok"):
+            return {"ok": False, "fehler": r.get("fehler") or "Nicht gelöscht."}
+        for teil in ("gelesen", "korrekturen", "lesen"):
+            self.sp[teil].pop(str(pid), None)
+        await self._nach_aenderung()
+        return {"ok": True, "text": " ".join(x for x in (r.get("text") or "Gelöscht.",
+                                                          "Fehlt der Monat jetzt, steht er unter „Fehlende "
+                                                          "Gehaltsabrechnungen“.") if x)}
 
     async def _lesen(self) -> None:
         """Stand aus peBs Assistent holen und neue Scans schicken (unter der Sperre). Die Werte kommen als Vorschlag
@@ -329,7 +362,7 @@ class Kern:
 
     # ------------------------------------------------------------ Dienste
 
-    async def async_dienst(self, name: str, d: dict[str, Any]) -> dict[str, Any]:
+    async def async_dienst(self, name: str, d: dict[str, Any], kontext: Any = None) -> dict[str, Any]:
         zeit = dt_util.now().isoformat(timespec="seconds")
         if name == "daten":
             return self.daten()
@@ -372,6 +405,8 @@ class Kern:
         if name == "assistent_entscheiden":
             erg = logik.entscheiden(self.sp, self.erg, str(d.get("gruppe") or ""), str(d.get("id") or ""),
                                     str(d.get("aktion") or ""), d.get("werte") or {}, zeit)
+            if erg.get("ok") and erg.get("loeschen"):  # „Dokument überall löschen“ (ab 1.7.0)
+                return await self._loeschen(erg["loeschen"], kontext)
             if erg.get("ok"):
                 await self._nach_aenderung()
                 if erg.get("lesen"):  # „Claude lesen lassen“: gleich an den Assistenten

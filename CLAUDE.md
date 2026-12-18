@@ -16,7 +16,7 @@
 
 - Das Repo ist öffentlich: keine echten Namen, Arbeitgeber, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits – auch nicht „anonymisiert“ nachgebaut. Beispiele in `tests/beispiele.py` und `tests/conftest.py` sind frei erfunden (Musterfirma, Musterstadt).
 - Echte Abrechnungen nur in Home Assistant prüfen und dabei nur Zählwerte ansehen: Dienst `pebs_gehaltsabrechnungen.diagnose` (Anzahlen). Passt das Auslesen nicht, mit `layout` den Aufbau ansehen – Ziffern als 9, unbekannte Wörter als x, ohne IBAN (`lesen.maskiert`). Keine Beträge, Namen oder Texte in den Chat übernehmen.
-- Die Integration liest nur (Paperless über den Zugang der Paperless-ngx-Integration, Konto über `pebs_kontoauszuege.buchungen`) und speichert keine Zugangsdaten. „Nur Administratoren“ (Standard) sperrt alle Dienste für andere Benutzer (`__init__._erlaubt`); der Sensor zeigt keine Beträge.
+- Die Integration liest nur (Paperless über den Zugang der Paperless-ngx-Integration, Konto über `pebs_kontoauszuege.buchungen`) und speichert keine Zugangsdaten. Gelöscht wird nur über den peBs Assistenten (`pebs_assistent.ueberall_loeschen`, ab 1.7.0) – auf Knopfdruck nach einer Rückfrage, mit dem Kontext des Benutzers. „Nur Administratoren“ (Standard) sperrt alle Dienste für andere Benutzer (`__init__._erlaubt`); der Sensor zeigt keine Beträge.
 
 ## Aufbau
 
@@ -52,6 +52,14 @@
     vorschlag_weg; „Beträge nicht lesbar“ entfällt, solange ein Vorschlag offen ist), `_lesen_hinweis`/`_lesen_knopf`
     (`einstellungen.lesen_da` setzt der Kern nur für die Auswertung), `lesen_uebersicht` (Anzahlen für Karte und
     Diagnose `claude_liest`).
+  - Ab 1.7.0 – „Beträge nicht lesbar“: Korrektur `ohne_werte` (Aktion `ohne_werte` „Ignorieren (ohne Beträge)“,
+    zurück mit `wieder_fragen`; der Monat zählt, `braucht_lesen` nein, der Eintrag steht unter `verworfen`) und
+    Aktion `loeschen` „Dokument überall löschen“ mit `frage` (`_loeschen_knopf`, nur mit `einstellungen.loeschen_da` –
+    setzt der Kern wie `lesen_da` – und auch bei „Monat fehlt“ eines Dokuments mit `leer`). `entscheiden` gibt dafür
+    nur `{ok, loeschen: pid}` zurück; `kern._loeschen` ruft `pebs_assistent.ueberall_loeschen` (paperless_id,
+    herkunft) mit `call.context` auf (`async_dienst(…, kontext)`) und vergisst danach `gelesen`, `korrekturen` und
+    `lesen` der Kennung. Ändern sich Dienst, Felder oder Antwort im Assistenten (`kern._ueberall_loeschen`), hier
+    mitziehen. `korrektur_setzen` speichert keine Korrektur mehr, in der nur noch „geändert“ stünde.
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
 

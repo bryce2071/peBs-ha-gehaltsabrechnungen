@@ -6,7 +6,8 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Woher:** Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus **Paperless-ngx** (Zugang der Paperless-ngx-
   Integration von Home Assistant – kein eigener Token). Gefunden wird über den Dokumenttyp (Gehalts-, Lohn-, Entgelt-,
   Verdienstabrechnung, Bezügemitteilung, Lohnsteuerbescheinigung …; weitere Namen in den Einstellungen) und über den
-  Titel („Gehaltsabrechnung März 2026“). Die Integration liest nur. Der Monat kommt aus dem Text, sonst aus dem Titel
+  Titel („Gehaltsabrechnung März 2026“). Die Integration liest nur (gelöscht wird nur über den peBs Assistenten, siehe
+  „Dokument überall löschen“). Der Monat kommt aus dem Text, sonst aus dem Titel
   bzw. Dateinamen (ab 1.3.1 auch „2025_Mai“, „Mai_2025“), erst dann aus dem Datum in Paperless.
 - **Hochladen** immer über den **peBs Assistenten**: Die Knöpfe der Karte springen in seinen Upload (mit Link zurück).
   Nach der Texterkennung legt der Assistent die Abrechnung in Paperless ab – sie zählt dann hier mit. Was direkt in
@@ -67,6 +68,17 @@ Die Integration bietet `assistent_offen` und `assistent_entscheiden` an – der 
   Monat, nicht lesbare Beträge, abweichende Gutschrift („Passt so“), Lohnsteuerbescheinigung passt nicht zur Summe,
   Arbeitgeber vermutlich beendet.
 - **Von Claude gelesen** (ab 1.4.0): Vorschläge aus gescannten Dokumenten – siehe unten.
+- **Beträge nicht lesbar** (ab 1.7.0 mit zwei weiteren Antworten): **Speichern** (Brutto, Netto, Auszahlung selbst
+  eintragen), **Claude lesen lassen**, **Ignorieren (ohne Beträge)** – der Monat zählt als da, nur fehlen seine Beträge
+  in den Summen; die Frage kommt nicht wieder, und das Dokument geht nicht mehr an Claude (zurück mit „Wieder fragen“
+  unter „Verworfen“) –, **Keine Gehaltsabrechnung** (zählt gar nicht) und **Dokument überall löschen**.
+- **Dokument überall löschen** (ab 1.7.0, mit peBs Assistent ab 1.54.0; auch bei „Monat fehlt“ eines Dokuments ohne
+  Text): Nach einer Rückfrage ruft die Integration `pebs_assistent.ueberall_loeschen` auf – mit dem Benutzer, der
+  gedrückt hat (nur Administratoren). Das Dokument kommt in Paperless in den Papierkorb (dort wiederherstellbar) und
+  verschwindet im Assistenten samt der Datei, die er in Synology Drive abgelegt hat; hier ist es sofort vergessen.
+  Fehlt der Monat danach, steht er unter „Fehlende Gehaltsabrechnungen“. Ein PDF mit Passwort können weder Paperless
+  noch Claude lesen (Hinweis „Scan ohne Texterkennung oder PDF mit Passwort?“) – Beträge selbst eintragen, eine Fassung
+  ohne Passwort hochladen und diese löschen oder ignorieren.
 
 ## Claude liest Scans (ab 1.4.0)
 
@@ -107,6 +119,7 @@ peBs Kontoauszüge (Kontoabgleich).
 ## Datenschutz
 
 - Standardmäßig dürfen **nur Administratoren** die Dienste nutzen (Karte, Assistent) – umstellbar im Zahnrad.
+  Löschen geht immer nur für Administratoren (der Assistent prüft den Benutzer, der gedrückt hat).
 - Der Sensor `sensor.pebs_gehaltsabrechnungen` zählt nur fehlende Abrechnungen (Attribute: zu prüfen, Zahl der
   Dokumente) – keine Beträge.
 - Steuer-ID, Sozialversicherungsnummer, Bankverbindung und Namen werden nicht gelesen. Die Diagnose liefert nur

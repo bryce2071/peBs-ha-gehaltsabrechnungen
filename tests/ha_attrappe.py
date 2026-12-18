@@ -140,12 +140,13 @@ class Dienste:
         self.liste[(domain, dienst)] = (funktion, supports_response)
 
     async def async_call(self, domain: str, dienst: str, daten: dict[str, Any] | None = None, blocking: bool = False,
-                         return_response: bool = False, benutzer: str | None = None) -> Any:
+                         context: Any = None, return_response: bool = False, benutzer: str | None = None) -> Any:
         if (domain, dienst) not in self.liste:
             raise HomeAssistantError(f"Dienst {domain}.{dienst} fehlt")
         self.aufrufe.append((domain, dienst, copy.deepcopy(daten or {})))
         funktion, _ = self.liste[(domain, dienst)]
-        ergebnis = funktion(ServiceCall(domain, dienst, dict(daten or {}), types.SimpleNamespace(user_id=benutzer)))
+        kontext = context if context is not None else types.SimpleNamespace(user_id=benutzer)
+        ergebnis = funktion(ServiceCall(domain, dienst, dict(daten or {}), kontext))
         if inspect.isawaitable(ergebnis):
             ergebnis = await ergebnis
         return copy.deepcopy(ergebnis) if return_response else None

@@ -151,3 +151,53 @@ def test_knopf_nur_mit_assistent_und_speicher_sauber():
     erg = logik.auswerten([scan], sp, None, HEUTE)
     assert "neu_lesen" not in [a["key"] for a in _eintrag(erg, "d:102:werte")["aktionen"]]
     assert logik.diagnose([scan], erg)["claude_liest"]["vorschlaege"] == 0
+
+
+def _verworfen(erg, eid):
+    g = next(x for x in erg["entscheidungen"] if x["key"] == "pruefen")
+    return next((e for e in g["verworfen"] if e["id"] == eid), None)
+
+
+def test_ignorieren_und_ueberall_loeschen():
+    """Ab 1.7.0: „Beträge nicht lesbar“ – „Ignorieren (ohne Beträge)“ (zählt als da, keine Frage, nicht an Claude,
+    zurück mit „Wieder fragen“) und „Dokument überall löschen“ (nur mit peBs Assistent ab 1.54.0, mit Rückfrage)."""
+    scan = abrechnung(102, "2026-02")
+    scan.update(werte={}, leer=True)
+    ohne = abrechnung(103, "2026-03")
+    ohne.update(werte={}, leer=True, monat="", monat_quelle="")
+    docs = [abrechnung(101, "2026-01"), scan, ohne]
+    sp = logik.speicher_sauber({})
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    e = _eintrag(erg, "d:102:werte")
+    assert [a["key"] for a in e["aktionen"]] == ["werte", "neu_lesen", "ohne_werte", "ignorieren"]
+    assert "PDF mit Passwort" in e["hinweis"]
+    assert "loeschen" not in [a["key"] for a in _eintrag(erg, "d:103:monat")["aktionen"]]
+    sp["einstellungen"]["loeschen_da"] = True  # setzt der Kern, wenn peBs Assistent ueberall_loeschen hat
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    loeschen = _eintrag(erg, "d:102:werte")["aktionen"][-1]
+    assert loeschen["key"] == "loeschen" and loeschen["name"] == "Dokument überall löschen"
+    assert loeschen["frage"].startswith("„Gehaltsabrechnung Februar 2026“ überall löschen?")
+    assert "Papierkorb" in loeschen["frage"] and "Fehlende Gehaltsabrechnungen" in loeschen["frage"]
+    monat = _eintrag(erg, "d:103:monat")
+    assert monat["aktionen"][-1]["key"] == "loeschen" and "Fehlende" not in monat["aktionen"][-1]["frage"]
+    assert "überall löschen" in next(g for g in erg["entscheidungen"] if g["key"] == "pruefen")["text"]
+    # Löschen erledigt der Kern über den Assistenten – hier nur die Kennung, nichts gespeichert
+    assert logik.entscheiden(sp, erg, "pruefen", "d:102:werte", "loeschen", {}, "z") == {"ok": True, "loeschen": 102}
+    assert logik.entscheiden(sp, erg, "pruefen", "d:103:monat", "loeschen", {}, "z")["loeschen"] == 103
+    assert not logik.entscheiden(sp, erg, "pruefen", "d:102:arbeitgeber", "loeschen", {}, "z")["ok"]
+    assert sp["korrekturen"] == {}
+
+    r = logik.entscheiden(sp, erg, "pruefen", "d:102:werte", "ohne_werte", {}, "z")
+    assert r["ok"] and "ohne Beträge" in r["text"] and sp["korrekturen"]["102"]["ohne_werte"] is True
+    assert logik.speicher_sauber(sp)["korrekturen"]["102"]["ohne_werte"] is True
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert _eintrag(erg, "d:102:werte") is None
+    weg = _verworfen(erg, "d:102:werte")
+    assert weg["unter"] == "ignoriert – zählt ohne Beträge" and weg["aktionen"][0]["key"] == "wieder_fragen"
+    feb = next(z for z in erg["zeilen"] if z["monat"] == "2026-02")
+    assert feb["status"] == "da" and feb["dokumente"][0]["ohne_werte"] is True  # zählt als da, nur ohne Beträge
+    assert 102 not in [a["pid"] for a in erg["lesen_anfragen"]]  # geht nicht mehr an Claude
+    assert logik.entscheiden(sp, erg, "pruefen", "d:102:werte", "wieder_fragen", {}, "z")["ok"]
+    assert "102" not in sp["korrekturen"]
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert _eintrag(erg, "d:102:werte") is not None and _verworfen(erg, "d:102:werte") is None

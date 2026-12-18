@@ -294,3 +294,64 @@ def test_claude_liest_scans(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         assert "d1" in auftraege and kern.sp["lesen"]["1"]["status"] == "angefragt"
 
     asyncio.run(ablauf())
+
+
+def test_dokument_ueberall_loeschen(hass: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ab 1.7.0: „Dokument überall löschen“ bei „Beträge nicht lesbar“ – gelöscht wird über peBs Assistent (ab 1.54.0,
+    ueberall_loeschen) mit dem Benutzer, der gedrückt hat; danach ist das Dokument hier sofort vergessen."""
+    pl = Paperless()
+    pl.texte[2] = ""  # nicht lesbar (z. B. PDF mit Passwort)
+    pl.einbauen(monkeypatch)
+    hass.auth.benutzer = {"admin": types.SimpleNamespace(is_admin=True)}
+    aufrufe: list[tuple[dict[str, Any], Any]] = []
+    antwort: dict[str, Any] = {"ok": True, "text": "Gelöscht in Paperless (Papierkorb)."}
+
+    def ueberall_loeschen(call: Any) -> dict[str, Any]:
+        aufrufe.append((dict(call.data), call.context.user_id))
+        if antwort.get("verboten"):
+            raise ha_attrappe.Unauthorized(context=call.context)
+        if antwort.get("ok"):
+            pl.docs.pop(int(call.data["paperless_id"]), None)
+        return dict(antwort)
+
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        await _dienst(hass, "einstellungen", {"konto": False}, benutzer="admin")
+        await _dienst(hass, "aktualisieren", benutzer="admin")
+        frage = {"gruppe": "pruefen", "id": "d:2:werte", "aktion": "loeschen"}
+        offen = await _dienst(hass, "assistent_offen", benutzer="admin")
+        e = next(x for x in offen["gruppen"][1]["eintraege"] if x["id"] == "d:2:werte")
+        assert "loeschen" not in [a["key"] for a in e["aktionen"]]  # ohne den Assistenten ab 1.54.0 kein Knopf
+        r = await _dienst(hass, "assistent_entscheiden", frage, benutzer="admin")
+        assert not r["ok"] and "1.54.0" in r["fehler"]
+
+        hass.services.async_register("pebs_assistent", "ueberall_loeschen", ueberall_loeschen)
+        await _dienst(hass, "korrektur", {"paperless_id": 2, "monat": "2026-02"}, benutzer="admin")
+        offen = await _dienst(hass, "assistent_offen", benutzer="admin")
+        e = next(x for x in offen["gruppen"][1]["eintraege"] if x["id"] == "d:2:werte")
+        knopf = next(a for a in e["aktionen"] if a["key"] == "loeschen")
+        assert knopf["frage"] and "Papierkorb" in knopf["frage"]
+        # Der Assistent sagt nein → hier bleibt alles
+        antwort.update(ok=False, fehler="Paperless: antwortet nicht. – nichts gelöscht.")
+        r = await _dienst(hass, "assistent_entscheiden", frage, benutzer="admin")
+        assert not r["ok"] and "nichts gelöscht" in r["fehler"] and "2" in kern.sp["gelesen"]
+        antwort.update(verboten=True)
+        r = await _dienst(hass, "assistent_entscheiden", frage, benutzer="admin")
+        assert not r["ok"] and "Administratoren" in r["fehler"] and "2" in kern.sp["korrekturen"]
+        # gelöscht → Leseergebnis, Korrektur und „Claude liest“ hier weg, die Entscheidung verschwindet
+        antwort.clear()
+        antwort.update(ok=True, text="Gelöscht in Paperless (Papierkorb).")
+        kern.sp["lesen"]["2"] = {"status": "beantwortet", "antwort": "Nichts lesbar."}
+        r = await _dienst(hass, "assistent_entscheiden", frage, benutzer="admin")
+        assert r["ok"], r
+        assert r["text"].startswith("Gelöscht in Paperless (Papierkorb).") and "Fehlende Gehaltsabrechnungen" in r["text"]
+        assert aufrufe[-1] == ({"paperless_id": 2, "herkunft": DOMAIN}, "admin")
+        assert all("2" not in kern.sp[t] for t in ("gelesen", "korrekturen", "lesen"))
+        offen = await _dienst(hass, "assistent_offen", benutzer="admin")
+        assert "d:2:werte" not in [x["id"] for g in offen["gruppen"] for x in g["eintraege"]]
+        await _dienst(hass, "aktualisieren", benutzer="admin")  # in Paperless weg → kommt nicht wieder
+        assert "2" not in kern.sp["gelesen"]
+        await hass.warten()
+
+    asyncio.run(ablauf())
