@@ -696,7 +696,10 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
                            if b is not None))
             betrag = r2(sum(abs(g["betrag"]) for g in rest))
             return {"status": "quittiert" if quittiert else "abweichung", "datum": rest[0]["datum"][:10],
-                    "betrag": betrag, "erwartet": offen, "diff": r2(betrag - offen)}
+                    "betrag": betrag, "erwartet": offen, "diff": r2(betrag - offen),
+                    # ab 1.6.0: die Gutschriften selbst – im Assistenten mit Buchungstext unter dem Eintrag
+                    "buchungen": [{k: g.get(k) for k in ("datum", "betrag", "gegenpartei", "zweck", "konto")
+                                   if g.get(k) not in (None, "")} for g in rest][:5]}
         if passend:
             return {"status": "teil", "datum": passend[0]["datum"], "betrag": r2(sum(p["betrag"] for p in passend)),
                     "erwartet": ziel}
@@ -786,6 +789,34 @@ HOCHLADEN = {"key": "hochladen", "name": "Hochladen", "icon": "mdi:file-upload-o
              "haupt": True}
 
 
+def _abrechnungen_felder(dokumente: list[dict[str, Any]], gutschriften: list[dict[str, Any]] | None = None, *,
+                         mit_details: bool = True) -> dict[str, Any]:
+    """Ab 1.6.0: Was der peBs Assistent unter einem Eintrag zeigt – die (neueste) Abrechnung des Monats als
+    `paperless_id` („Dokument anzeigen“), bei mehreren jede in einer Zeile der Details (ab Assistent 1.52.0 je Zeile
+    anzuzeigen), dazu Gutschriften auf dem Konto mit ihrem Buchungstext."""
+    docs = [d for d in dokumente if d.get("art") != "ignorieren" and d.get("id")]
+    aus: dict[str, Any] = {"paperless_id": docs[-1]["id"]} if docs else {}
+    zeilen: list[dict[str, Any]] = []
+    if mit_details and (len(docs) > 1 or gutschriften):
+        for d in docs:
+            w = d.get("werte") or {}
+            zeilen.append({"id": f"dok:{d['id']}", "datum": str(d.get("datum") or "")[:10],
+                           "titel": d.get("titel") or "Gehaltsabrechnung", "paperless_id": d["id"],
+                           "angaben": [[FELD_NAMEN[f], _euro(w[f])] for f in ("brutto", "netto", "auszahlung")
+                                       if isinstance(w.get(f), (int, float))]})
+    for g in gutschriften or []:
+        zeilen.append({"id": f"gut:{g.get('datum')}:{g.get('betrag')}", "datum": str(g.get("datum") or "")[:10],
+                       "titel": "Gutschrift auf dem Konto", "betrag": g.get("betrag"), "text": g.get("zweck") or "",
+                       "angaben": [["Von", g.get("gegenpartei") or ""], ["Konto", g.get("konto") or ""]]})
+    if zeilen:
+        aus["details"] = zeilen
+        aus["details_titel"] = " und ".join(x for x in (
+            f"{len(docs)} Abrechnungen" if len(docs) > 1 else "",
+            ("Gutschrift" if len(gutschriften or []) == 1 else f"{len(gutschriften or [])} Gutschriften")
+            if gutschriften else "") if x) or "Details"
+    return aus
+
+
 def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], summen: dict[str, Any],
             ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date,
             lesen: dict[str, Any] | None = None, einst: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -826,7 +857,7 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
             docs = [d for d in z["dokumente"] if d.get("art") != "ignorieren"]
             pruefen.append({"id": f"m:{z['ag']}:{m}", "datum": monatsende(m).isoformat(),
                             "titel": f"{len(docs)} Abrechnungen für {monat_name(m)}", "unter": name,
-                            "paperless_id": docs[-1]["id"] if docs else None,
+                            **_abrechnungen_felder(docs),
                             "hinweis": "Die Beträge sind verschieden. Ist die neuere eine Korrektur (ersetzt die "
                                        "ältere) oder eine Sonderzahlung (zählt dazu)? Bis dahin zählt nur die neuere.",
                             "aktionen": [{"key": "korrektur", "name": "Neuere ersetzt die ältere",
@@ -837,6 +868,7 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
         if k.get("status") == "abweichung":
             pruefen.append({"id": f"k:{z['ag']}:{m}", "datum": k["datum"], "titel": f"Gutschrift {monat_name(m)} weicht ab",
                             "unter": name, "betrag": k["betrag"],
+                            **_abrechnungen_felder(z["dokumente"], k.get("buchungen") or []),
                             "hinweis": f"Auf dem Konto {_euro(k['betrag'])}, laut Abrechnung {_euro(k.get('erwartet'))} "
                                        f"({'+' if (k.get('diff') or 0) > 0 else ''}{_euro(k.get('diff'))}). Passt das so "
                                        "(z. B. Vorschuss, Pfändung, Erstattung), oder stimmt eine Abrechnung nicht?",
@@ -846,9 +878,11 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
             continue
         if a.get("ende_vermutet"):
             m = a["ende_vermutet"]
+            letzte = next((z for z in zeilen if z["ag"] == a["key"] and z["monat"] == m), None)
             pruefen.append({"id": f"e:{a['key']}", "datum": monatsende(m).isoformat(),
                             "titel": f"{a['name']}: seit {monat_name(monat_plus(m, 1))} keine Abrechnung",
                             "unter": "Beschäftigung beendet?",
+                            **_abrechnungen_felder(letzte["dokumente"] if letzte else [], mit_details=False),
                             "hinweis": f"Die letzte Abrechnung ist von {monat_name(m)}; danach kam auch keine "
                                        "Gutschrift. Ist die Beschäftigung beendet? Sonst fehlen die Monate seitdem.",
                             "aktionen": [{"key": "ende", "name": f"Ja – Ende {monat_name(m)}",
@@ -974,7 +1008,9 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
          "text": "Was sich beim Einlesen nicht sicher klären ließ: zwei Abrechnungen in einem Monat, geschätzter Monat, "
                  "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe. „Von "
                  "Claude gelesen“: Claude hat einen Scan angesehen und schlägt die Werte vor – mit dem Dokument "
-                 "vergleichen, bei Bedarf ändern und übernehmen.",
+                 "vergleichen, bei Bedarf ändern und übernehmen. „Dokument anzeigen“ zeigt die Abrechnung bzw. "
+                 "Bescheinigung im Eintrag – bei einer abweichenden Gutschrift die Abrechnung des Monats, darunter "
+                 "die Gutschrift mit ihrem Buchungstext; bei zwei Abrechnungen in einem Monat jede in ihrer Zeile.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,

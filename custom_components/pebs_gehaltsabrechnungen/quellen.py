@@ -184,7 +184,8 @@ _NICHT_GEHALT = re.compile(r"kinder|rente|pension|arbeitslos|kranken|eltern", re
 def _gutschrift(b: Any) -> dict[str, Any] | None:
     if isinstance(b, dict) and b.get("id") and b.get("datum") and isinstance(b.get("betrag"), (int, float)):
         return {"id": str(b["id"]), "datum": str(b["datum"])[:10], "betrag": float(b["betrag"]),
-                "gegenpartei": str(b.get("gegenpartei") or "")[:80], "zweck": str(b.get("zweck") or "")[:120]}
+                "gegenpartei": str(b.get("gegenpartei") or "")[:80], "zweck": str(b.get("zweck") or "")[:400],
+                "konto": str(b.get("konto") or "")[:60]}
     return None
 
 

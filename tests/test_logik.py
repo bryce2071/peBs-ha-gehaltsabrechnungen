@@ -97,6 +97,8 @@ def test_doppelt_korrektur_und_mehrdeutig():
     assert z["zustand"] == "mehrdeutig" and z["werte"]["brutto"] == 1200.0
     e = eintrag(erg, "pruefen", f"m:{AG}:2026-01")
     assert e and {a["key"] for a in e["aktionen"]} == {"korrektur", "sonder"}
+    # ab 1.6.0: beide Abrechnungen einzeln anzusehen (Assistent ab 1.52.0)
+    assert e["paperless_id"] == 2 and [z["paperless_id"] for z in e["details"]] == [1, 2]
     assert logik.entscheiden(sp, erg, "pruefen", e["id"], "sonder", {}, "z")["ok"]
     erg2 = logik.auswerten(zwei, sp, None, HEUTE)
     assert zeile(erg2, "2026-01")["werte"]["brutto"] == 5200.0 and eintrag(erg2, "pruefen", e["id"]) is None
@@ -118,6 +120,11 @@ def test_konto_passt_weicht_ab_und_gutschrift_ohne_abrechnung():
     assert z5["status"] == "fehlt" and z5["konto"]["status"] == "gutschrift"
     assert "Gutschrift" in eintrag(erg, "fehlt", f"f:{AG}:2026-05")["hinweis"]
     e = eintrag(erg, "pruefen", f"k:{AG}:2026-07")
+    # ab 1.6.0: die Abrechnung des Monats zum Ansehen und die Gutschrift mit Buchungstext
+    assert e["paperless_id"] == 7
+    gut = [z for z in e["details"] if z["titel"] == "Gutschrift auf dem Konto"]
+    assert len(gut) == 1 and gut[0]["betrag"] == 2950.0 and gut[0]["text"] == "LOHN/GEHALT"
+    assert ["Von", "MUSTERFIRMA GMBH"] in gut[0]["angaben"]
     assert logik.entscheiden(sp, erg, "pruefen", e["id"], "passt", {}, "z")["ok"]
     erg2 = logik.auswerten(docs, sp, konto, HEUTE)
     assert zeile(erg2, "2026-07")["konto"]["status"] == "quittiert" and eintrag(erg2, "pruefen", e["id"]) is None
@@ -129,6 +136,7 @@ def test_gutschrift_verhindert_vermutetes_ende():
     heute = date(2026, 12, 21)
     erg = logik.auswerten(docs, sp_leer(), None, heute)
     assert erg["arbeitgeber"][0]["ende_vermutet"] == "2026-08"
+    assert eintrag(erg, "pruefen", f"e:{AG}")["paperless_id"] == 8  # die letzte Abrechnung (ab 1.6.0)
     assert not [z for z in erg["zeilen"] if z["monat"] > "2026-08"]
     gut = [gutschrift(f"g{m}", f"2026-{m:02d}-28", 2700.0) for m in range(1, 12)]
     erg2 = logik.auswerten(docs, sp_leer(), {"da": True, "je_ag": {AG: gut}}, heute)

@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.5.0";
+  const VERSION = "1.6.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2983,6 +2983,7 @@
         "<b>Monat</b> (verbessert in 1.3.1): aus dem Text der Abrechnung („Abrechnungsmonat Mai 2025“), sonst aus dem Titel bzw. Dateinamen – auch „2025_Mai“ oder „Mai_2025“ –, erst dann aus dem Datum in Paperless (dann „geschätzt“).",
         "<b>Nicht lesbare Beträge:</b> Meist sind es Scans oder Fotos – die Texterkennung in Paperless liest Bezeichnungen falsch („8rutto“ statt „Brutto“), verliert Spalten oder Beträge. Digitale PDFs vom Arbeitgeber werden ganz gelesen. Im Assistenten unter „Zu entscheiden“ › „Speichern“ steht das Dokument direkt über den Eingabefeldern (ab peBs Assistent 1.46.0) – dort abtippen.",
         "<b>Claude liest Scans</b> (neu in 1.4.0): Fehlen nach dem Einlesen Beträge, Steuern und Abzüge oder ist der Monat nur geschätzt, gibt die Integration das Dokument an den peBs Assistenten. Claude sieht sich die Seiten als Bilder an und liest alle Werte – den Monat, Brutto, Steuern, Sozialversicherung, Netto, Auszahlung bzw. die Zeilen der Lohnsteuerbescheinigung. Unter „Zu entscheiden“ › „Von Claude gelesen“ steht dann das Dokument mit den Feldern, die fehlten oder anders gelesen waren – vorausgefüllt, mit dem bisher Gelesenen darunter; was Claude unsicher war, ist markiert. „Übernehmen“ speichert sie wie ein Korrigieren (zurück geht es mit „Wie gelesen“), „Verwerfen“ lässt alles, wie es ist, „Neu lesen lassen“ schickt das Dokument noch einmal an Claude. Bis du übernimmst, zählt nur das Gelesene. Oben steht, wie viele Scans Claude gerade liest und wie viele Vorschläge warten.",
+        "<b>Abrechnung beim Entscheiden</b> (neu in 1.6): Unter „Zu entscheiden“ im peBs Assistenten zeigt „Dokument anzeigen“ die Abrechnung gleich im Eintrag – bei „Gutschrift weicht ab“ die Abrechnung des Monats und darunter die Gutschrift auf dem Konto mit ihrem ganzen Buchungstext, bei zwei Abrechnungen in einem Monat jede in ihrer Zeile, bei „Beschäftigung beendet?“ die letzte Abrechnung. Ansehen geht mit peBs Assistent ab 1.52.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen.",
         "<b>Ansicht bleibt stehen (neu in 1.5):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
