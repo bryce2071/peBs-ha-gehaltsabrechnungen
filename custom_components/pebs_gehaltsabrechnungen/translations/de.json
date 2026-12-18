@@ -66,7 +66,7 @@
     },
     "arbeitgeber": {
       "name": "Arbeitgeber einstellen",
-      "description": "Name, Person, Beginn und Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Monate ohne Abrechnung.",
+      "description": "Name, Person, Beginn und Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Monate ohne Abrechnung, Deaktivieren und Pausen.",
       "fields": {
         "key": {
           "name": "Kennung",
@@ -115,6 +115,26 @@
         "ohne_weg": {
           "name": "Monat wieder erwarten",
           "description": "JJJJ-MM wieder erwarten."
+        },
+        "deaktivieren": {
+          "name": "Deaktivieren (letzter Monat)",
+          "description": "Letzter Monat JJJJ-MM, in dem dort gearbeitet wurde – danach wird nichts mehr erwartet."
+        },
+        "wieder_ab": {
+          "name": "Wieder aktiv ab",
+          "description": "Monat JJJJ-MM, ab dem wieder erwartet wird; die Zeit seit dem Ende zählt als Pause."
+        },
+        "pause_von": {
+          "name": "Pause von",
+          "description": "Erster Monat einer Pause (JJJJ-MM), zusammen mit „Pause bis“."
+        },
+        "pause_bis": {
+          "name": "Pause bis",
+          "description": "Letzter Monat einer Pause (JJJJ-MM)."
+        },
+        "pause_weg": {
+          "name": "Pause entfernen",
+          "description": "Die Pause, die in diesem Monat (JJJJ-MM) beginnt, entfernen."
         }
       }
     },

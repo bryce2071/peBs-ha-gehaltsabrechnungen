@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -101,6 +101,7 @@ MAX_ARBEITGEBER = 30
 MAX_KORREKTUREN = 2000
 MAX_TEXT = 120
 MAX_TYPEN = 20
+MAX_PAUSEN = 40  # Pausen je Arbeitgeber (ab 1.9.0)
 
 DIENSTE = (
     "daten",

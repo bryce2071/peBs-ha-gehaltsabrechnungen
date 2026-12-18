@@ -96,6 +96,26 @@ arbeitgeber:
       example: "2026-03"
       selector:
         text:
+    deaktivieren:
+      example: "2026-08"
+      selector:
+        text:
+    wieder_ab:
+      example: "2027-04"
+      selector:
+        text:
+    pause_von:
+      example: "2026-01"
+      selector:
+        text:
+    pause_bis:
+      example: "2026-03"
+      selector:
+        text:
+    pause_weg:
+      example: "2026-01"
+      selector:
+        text:
 
 einstellungen:
   fields:

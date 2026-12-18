@@ -66,7 +66,7 @@
     },
     "arbeitgeber": {
       "name": "Employer settings",
-      "description": "Name, person, start and end, search word for the bank account, pay day, merge, months without payslip.",
+      "description": "Name, person, start and end, search word for the bank account, pay day, merge, months without payslip, deactivate and breaks.",
       "fields": {
         "key": {
           "name": "Key",
@@ -115,6 +115,26 @@
         "ohne_weg": {
           "name": "Expect month again",
           "description": "Expect YYYY-MM again."
+        },
+        "deaktivieren": {
+          "name": "Deactivate (last month)",
+          "description": "Last month YYYY-MM worked there – nothing is expected afterwards."
+        },
+        "wieder_ab": {
+          "name": "Active again from",
+          "description": "Month YYYY-MM from which payslips are expected again; the time since the end counts as a break."
+        },
+        "pause_von": {
+          "name": "Break from",
+          "description": "First month of a break (YYYY-MM), together with “Break until”."
+        },
+        "pause_bis": {
+          "name": "Break until",
+          "description": "Last month of a break (YYYY-MM)."
+        },
+        "pause_weg": {
+          "name": "Remove break",
+          "description": "Remove the break starting in this month (YYYY-MM)."
         }
       }
     },

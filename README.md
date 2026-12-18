@@ -37,8 +37,14 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   Soli, Kirchensteuer, 23a/25/26/27 ↔ Arbeitnehmeranteile). Bis 1 € gilt als gleich. Lässt sich ein Scan nicht lesen,
   trägt man die Werte mit „Werte eintragen“ ein.
 - **Hinweise** oben: fehlende Abrechnungen und Punkte zu prüfen – mit Sprung in den peBs Assistenten.
+- **Deaktivieren** (ab 1.9.0) oben rechts am Arbeitgeber: für einen Arbeitgeber, bei dem du gerade nicht mehr
+  arbeitest. Du wählst den letzten Monat dort (Vorschläge: letzte Abrechnung, letzte Gutschrift); danach wird nichts
+  mehr erwartet – keine fehlenden Monate, keine Erinnerungen im Assistenten, keine Lohnsteuerbescheinigung für die
+  Jahre danach. Alles bis dahin bleibt samt Summen. In späteren Jahren steht er unten als „deaktiviert“ mit
+  **Wieder aktivieren**: Ab dem gewählten Monat wird wieder erwartet, die Zeit dazwischen zählt als **Pause**.
 - **Zahnrad:** nur Administratoren, Kontoabgleich, „fehlende Monate melden ab“, weitere Dokumenttypen; je Arbeitgeber
-  Name, Person, Beginn, Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Ausblenden.
+  Name, Person, Beginn, Ende, Suchwort fürs Konto, Zahltag, Zusammenfassen, Ausblenden, Pausen (von–bis, ab 1.9.0),
+  Deaktivieren / Wieder aktivieren.
 
 ## Regeln
 
@@ -46,6 +52,10 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   (Einstellung) bzw. bis heute. **Fehlend** ist ein Monat 20 Tage nach Monatsende („kommt noch“ bis dahin).
 - Kommen drei fällige Monate lang weder Abrechnung noch Gutschrift, fragt der Assistent, ob die Beschäftigung
   **beendet** ist – statt vieler fehlender Monate.
+- **Ende = deaktiviert** (ab 1.9.0): Nach dem Ende wird nichts mehr erwartet. **Pausen** (von–bis) sind Monate ohne
+  Erwartung („pausiert“) – sie entstehen beim Wieder-Aktivieren oder von Hand und zählen bei „beendet?“ nicht mit;
+  die Jahreswerte auf den Abrechnungen laufen über eine Pause hinweg weiter. Reicht eine Pause bis an das Ende, endete
+  die Beschäftigung schon vor der Pause.
 - **Mehrere Abrechnungen im Monat:** Eine **Korrektur** ersetzt den Monat (die neueste gilt), eine **Sonderzahlung**
   zählt dazu, **doppelt** Abgelegtes (gleiche Beträge) zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur
   Entscheidung in den Assistenten; bis dahin zählt die neuere.
@@ -142,7 +152,7 @@ peBs Kontoauszüge (Kontoabgleich).
 | `pebs_gehaltsabrechnungen.daten` | alles für die Karte (nur Antwort) |
 | `pebs_gehaltsabrechnungen.aktualisieren` | Paperless und Kontoauszüge neu lesen |
 | `pebs_gehaltsabrechnungen.korrektur` | Monat, Art (`regulaer`, `sonder`, `korrektur`, `ignorieren`), Beträge oder Arbeitgeber eines Dokuments von Hand; `zuruecksetzen` |
-| `pebs_gehaltsabrechnungen.arbeitgeber` | Name, Person, Beginn, Ende, Suchwort, Zahltag (`ende`/`voraus`), Zusammenfassen, Ausblenden, Monat ohne Abrechnung |
+| `pebs_gehaltsabrechnungen.arbeitgeber` | Name, Person, Beginn, Ende, Suchwort, Zahltag (`ende`/`voraus`), Zusammenfassen, Ausblenden, Monat ohne Abrechnung; ab 1.9.0 `deaktivieren` (letzter Monat), `wieder_ab` (Monat – die Zeit seit dem Ende wird Pause), `pause_von`/`pause_bis`, `pause_weg` |
 | `pebs_gehaltsabrechnungen.einstellungen` | `nur_admins`, `konto`, `typen`, `typen_lstb`, `pruefen_ab`, `claude_lesen` |
 | `pebs_gehaltsabrechnungen.diagnose` | nur Anzahlen; `layout` (`neueste`, `wenigste` oder Paperless-Kennung) zeigt den Aufbau ohne Inhalt |
 | `pebs_gehaltsabrechnungen.assistent_offen` / `assistent_entscheiden` | „Zu entscheiden“ im peBs Assistenten |

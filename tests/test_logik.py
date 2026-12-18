@@ -376,3 +376,80 @@ def test_allgemeiner_korrespondent_mehrere_arbeitgeber_wird_gefragt():
     assert {a["key"] for a in erg2["arbeitgeber"]} == {"acme-werke", "beispiel-druck"}
     assert zeile(erg2, "2026-03", "beispiel-druck")["status"] == "da"
     assert eintrag(erg2, "pruefen", "d:3:arbeitgeber") is None
+
+
+def test_deaktivieren_und_wieder_aktivieren_mit_pause():
+    """Ab 1.9.0: Deaktivieren setzt das Ende – danach wird nichts mehr erwartet; „Wieder aktivieren“ legt die Zeit
+    dazwischen als Pause ab: dort fehlt nichts, und ein Ende wird erst nach der Pause vermutet."""
+    docs = [abrechnung(m, f"2025-{m:02d}") for m in range(1, 9)]  # Januar bis August 2025
+    gut = [gutschrift(f"g{m}", f"2025-{m:02d}-28", 2700.0) for m in range(1, 9)]
+    gut += [gutschrift(f"h{m}", f"2026-{m:02d}-28", 2700.0) for m in range(4, 12)]  # Gutschriften ohne Abrechnung
+    konto = {"da": True, "je_ag": {AG: gut}}
+    sp = sp_leer()
+    erg = logik.auswerten(docs, sp, konto, HEUTE)
+    a = erg["arbeitgeber"][0]
+    assert a["ende_vermutet"] == "" and a["letzte"] == "2025-08" and a["gutschrift_bis"] == "2026-11"
+    assert a["seit"] == "2025-01" and a["pausen"] == []
+    assert erg["summen"][AG]["2026"]["fehlt"] == 10 and eintrag(erg, "fehlt", f"f:{AG}:2025-09")
+
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "deaktivieren": "Mai"})["ok"] is False
+    r = logik.arbeitgeber_setzen(sp, {"key": AG, "deaktivieren": "2025-08"})
+    assert r["ok"] and r["ende"] == "2025-08" and "nach August 2025 wird nichts mehr erwartet" in r["text"]
+    erg2 = logik.auswerten(docs, sp, konto, HEUTE)
+    assert erg2["arbeitgeber"][0]["ende"] == "2025-08"
+    assert not [z for z in erg2["zeilen"] if z["status"] == "fehlt"]
+    assert "2026" not in erg2["summen"][AG] and "2026" not in erg2["jahre"]
+    assert erg2["summen"][AG]["2025"]["monate"] == 8  # alles bis dahin bleibt, samt Summen
+    assert eintrag(erg2, "fehlt", f"f:{AG}:2025-09") is None
+
+    assert logik.arbeitgeber_setzen(sp_leer(), {"key": AG, "wieder_ab": "2026-10"})["ok"] is False  # nicht deaktiviert
+    r = logik.arbeitgeber_setzen(sp, {"key": AG, "wieder_ab": "2026-10"})
+    assert r["ok"] and r["text"] == "Wieder aktiv ab Oktober 2026. September 2025 bis September 2026 zählt als Pause."
+    assert sp["arbeitgeber"][AG]["pausen"] == [{"von": "2025-09", "bis": "2026-09"}]
+    assert sp["arbeitgeber"][AG]["ende"] == ""
+    erg3 = logik.auswerten(docs, sp, konto, HEUTE)
+    assert zeile(erg3, "2025-09")["status"] == "pause" and zeile(erg3, "2026-09")["status"] == "pause"
+    assert zeile(erg3, "2026-10")["status"] == "fehlt" and zeile(erg3, "2026-11")["status"] == "kommt"
+    assert erg3["summen"][AG]["2026"]["pause"] == 9 and erg3["summen"][AG]["2026"]["fehlt"] == 1
+    assert erg3["offen"]["fehlt"] == 2  # Oktober 2026 und die Lohnsteuerbescheinigung 2025
+
+    # Nach der Pause kommt nichts mehr: vermutet wird ab dem neuen Beginn, das Ende liegt dann vor der Pause
+    heute = date(2027, 2, 25)
+    erg4 = logik.auswerten(docs, sp, None, heute)
+    a4 = erg4["arbeitgeber"][0]
+    assert a4["ende_vermutet"] == "2026-09" and a4["ende_nach_pause"]
+    e = eintrag(erg4, "pruefen", f"e:{AG}")
+    assert e["hinweis"].startswith("Nach der Pause bis September 2026")
+    assert e["aktionen"][0]["name"] == "Ja – Ende August 2025"
+    assert logik.entscheiden(sp, erg4, "pruefen", e["id"], "ende", {}, "z")["text"] == "Ende auf August 2025 gesetzt."
+    assert sp["arbeitgeber"][AG]["ende"] == "2025-08" and sp["arbeitgeber"][AG]["pausen"] == []
+
+
+def test_pausen_von_hand():
+    """Ab 1.9.0: Pausen von Hand – Saisonarbeit ohne fehlende Monate; die Jahreswerte laufen über die Pause weiter."""
+    docs = [abrechnung(m, f"2026-{m:02d}", jahr={"brutto": 4000.0 * (m - 3)}) for m in range(4, 11)]  # April–Oktober
+    sp = sp_leer()
+    logik.arbeitgeber_setzen(sp, {"key": AG, "beginn": "2026-01", "weiter": True})
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert [zeile(erg, f"2026-{m:02d}")["status"] for m in (1, 2, 3)] == ["fehlt"] * 3
+    assert erg["summen"][AG]["2026"]["jahreswerte"] is None  # Lücke im Januar
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "pause_von": "2026-05"})["ok"] is False
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "pause_von": "2026-05", "pause_bis": "2026-04"})["ok"] is False
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "pause_von": "2026-01", "pause_bis": "2026-03"})["ok"]
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "pause_von": "2026-11", "pause_bis": "2027-03"})["ok"]
+    erg2 = logik.auswerten(docs, sp, None, HEUTE)
+    assert [zeile(erg2, f"2026-{m:02d}")["status"] for m in (1, 2, 3, 11, 12)] == ["pause"] * 5
+    assert erg2["summen"][AG]["2026"]["fehlt"] == 0 and erg2["offen"]["fehlt"] == 0
+    assert erg2["summen"][AG]["2026"]["jahreswerte"] == {"status": "passt"}
+    assert logik.arbeitgeber_setzen(sp, {"key": AG, "pause_weg": "2026-11"})["ok"]
+    assert sp["arbeitgeber"][AG]["pausen"] == [{"von": "2026-01", "bis": "2026-03"}]
+    # Gespeichertes wird geprüft: sortiert, Überlappendes zusammen, Unsinn fällt weg
+    roh = [{"von": "2026-05", "bis": "2026-06"}, {"von": "2026-01", "bis": "2026-04"},
+           {"von": "2026-09", "bis": "2026-08"}, {"von": "x"}, "y"]
+    sauber = logik.speicher_sauber({"arbeitgeber": {AG: {"pausen": roh}}})
+    assert sauber["arbeitgeber"][AG]["pausen"] == [{"von": "2026-01", "bis": "2026-06"}]
+    # Ende mitten in einer Pause: die Beschäftigung endete vor der Pause
+    sp2 = sp_leer()
+    logik.arbeitgeber_setzen(sp2, {"key": AG, "pause_von": "2025-09", "pause_bis": "2026-03"})
+    r = logik.arbeitgeber_setzen(sp2, {"key": AG, "deaktivieren": "2026-01"})
+    assert r["ende"] == "2025-08" and sp2["arbeitgeber"][AG]["pausen"] == [] and "August 2025" in r["text"]

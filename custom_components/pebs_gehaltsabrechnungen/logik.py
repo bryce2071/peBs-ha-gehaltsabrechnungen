@@ -12,6 +12,8 @@ Regeln (auch im README und in der Erklärung der Karte):
   zum Ende (Einstellung) bzw. bis heute. Ein Monat fehlt erst NACHFRIST_TAGE nach seinem Ende. Kommt seit
   ENDE_NACH_MONATEN fälligen Monaten weder Abrechnung noch Gutschrift, gilt der Arbeitgeber als vermutlich beendet
   (Rückfrage im Assistenten statt vieler fehlender Monate).
+- Deaktivieren (ab 1.9.0) setzt das Ende; „Wieder aktivieren“ nimmt es zurück und legt die Zeit dazwischen als Pause
+  ab. In Pausen wird nichts erwartet (Status „pause“), sie zählen auch beim vermuteten Ende nicht mit.
 - Konto: Gutschrift mit genau dem Auszahlungsbetrag (sonst Netto) im Zeitfenster des Monats → passt; der übliche
   Abstand zwischen Monat und Gutschrift wird aus den passenden gelernt.
 """
@@ -34,6 +36,7 @@ from .const import (
     LSTB_NAMEN,
     MAX_ARBEITGEBER,
     MAX_KORREKTUREN,
+    MAX_PAUSEN,
     MAX_TEXT,
     MAX_TYPEN,
     NACHFRIST_TAGE,
@@ -188,7 +191,41 @@ def _ag_sauber(a: dict[str, Any]) -> dict[str, Any]:
         "konto_ok": sorted({m for m in (monat_ok(x) for x in a.get("konto_ok") or []) if m})[-300:],
         "lstb_ok": sorted({int(j) for j in a.get("lstb_ok") or [] if str(j).isdigit()})[-50:],
         "monate_ok": sorted({m for m in (monat_ok(x) for x in a.get("monate_ok") or []) if m})[-300:],
+        "pausen": _pausen_sauber(a.get("pausen")),
     }
+
+
+def _pausen_sauber(roh: Any) -> list[dict[str, str]]:
+    """Pausen eines Arbeitgebers (ab 1.9.0): Monate von–bis (beide einschließlich), in denen nichts erwartet wird –
+    entstehen beim „Wieder aktivieren“ aus der Zeit zwischen Ende und neuem Beginn oder von Hand im Zahnrad.
+    Sortiert; Überlappende und Aneinandergrenzende werden eine Pause."""
+    pausen = sorted(({"von": monat_ok(p.get("von")), "bis": monat_ok(p.get("bis"))}
+                     for p in (roh if isinstance(roh, list) else []) if isinstance(p, dict)),
+                    key=lambda p: p["von"])
+    aus: list[dict[str, str]] = []
+    for p in pausen:
+        if not p["von"] or not p["bis"] or p["bis"] < p["von"]:
+            continue
+        if aus and p["von"] <= monat_plus(aus[-1]["bis"], 1):
+            aus[-1]["bis"] = max(aus[-1]["bis"], p["bis"])
+        else:
+            aus.append(p)
+    return aus[-MAX_PAUSEN:]
+
+
+def in_pause(m: str, pausen: list[dict[str, str]]) -> bool:
+    return any(p["von"] <= m <= p["bis"] for p in pausen)
+
+
+def _ende_mit_pausen(ende: str, pausen: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+    """Ende und Pausen zusammenführen (ab 1.9.0): Pausen nach dem Ende fallen weg; reicht eine Pause bis ans Ende,
+    endete die Beschäftigung schon vor der Pause."""
+    if not ende:
+        return ende, pausen
+    rest = [dict(p) for p in pausen if p["von"] <= ende]
+    while rest and rest[-1]["bis"] >= ende:
+        ende = monat_plus(rest.pop()["von"], -1)
+    return ende, rest
 
 
 def _korrektur_sauber(k: dict[str, Any]) -> dict[str, Any]:
@@ -532,7 +569,10 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             "bank": bank_namen,
             "suchwort_eigen": bool(e["suchwort"]), "weiter": e["weiter"], "anzahl": len(docs), "lstb": len(lstb),
             "ohne": e["ohne"], "ende_vermutet": "", "erste": "", "letzte": "",
+            # ab 1.9.0: Pausen, tatsächlicher Beginn (auch aus der ersten Gutschrift), letzter Monat mit Gutschrift
+            "pausen": e["pausen"], "seit": "", "gutschrift_bis": "",
         }
+        pausen = e["pausen"]
         je_monat: dict[str, list[dict[str, Any]]] = {}
         for d in docs:
             je_monat.setdefault(d["monat"], []).append(d)
@@ -571,15 +611,19 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             erste_bank = min((str(g["datum"])[:7] for g in gutschriften if _partei(g) in bank), default="")
             if erste_bank and (not start or erste_bank < start):
                 start = erste_bank
+        info["seit"] = start
         if einst["pruefen_ab"] and start and start < f"{einst['pruefen_ab']}-01" and not e["beginn"]:
             start = f"{einst['pruefen_ab']}-01"
         ende = e["ende"]
         if not ende and doc_monate and not e["weiter"]:
-            letzte = doc_monate[-1]
-            spaeter_gutschrift = any(m > letzte for m in rest)
-            faellige = [m for m in monate_zwischen(monat_plus(letzte, 1), jetzt_m) if faellig(m, heute)]
+            # Nach einer Pause (ab 1.9.0) zählt erst die Zeit danach – Pausenmonate nie
+            anker = max([doc_monate[-1], *(p["bis"] for p in pausen if p["bis"] < jetzt_m)])
+            spaeter_gutschrift = any(m > anker for m in rest)
+            faellige = [m for m in monate_zwischen(monat_plus(anker, 1), jetzt_m)
+                        if faellig(m, heute) and not in_pause(m, pausen)]
             if len(faellige) >= ENDE_NACH_MONATEN and not spaeter_gutschrift:
-                info["ende_vermutet"] = letzte
+                info["ende_vermutet"] = anker
+                info["ende_nach_pause"] = anker != doc_monate[-1]
         bis = ende or info["ende_vermutet"] or jetzt_m
         if doc_monate:
             bis = max(bis, doc_monate[-1])
@@ -589,6 +633,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             alle_monate = [m for m in doc_monate if monat_zeile[m]["gezaehlt"]]
         # Zeilen
         fehlt = 0
+        jahre_ag: set[str] = set()
         for m in alle_monate:
             z = monat_zeile.get(m) or {"gezaehlt": [], "docs": [], "zustand": ""}
             werte = _summe(z["gezaehlt"])
@@ -600,6 +645,8 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
                 status = "vorher"
             elif ende and m > ende:
                 status = "nachher"
+            elif in_pause(m, pausen):
+                status = "pause"
             elif not faellig(m, heute):
                 status = "kommt"
             else:
@@ -614,9 +661,13 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
                 "konto": konto_info,
                 "dokumente": [_dok_kurz(d) for d in sorted(z["docs"], key=_reihenfolge)],
             })
+            if status != "pause":  # ein Jahr nur aus Pause taucht nicht auf
+                jahre_ag.add(m[:4])
+            if (konto_info or {}).get("status") in ("ok", "quittiert", "abweichung", "teil", "gutschrift"):
+                info["gutschrift_bis"] = max(info["gutschrift_bis"], m)
         info["fehlt"] = fehlt
         # Jahressummen, Lohnsteuerbescheinigung, Jahreswerte
-        jahre = sorted({m[:4] for m in alle_monate} | {str(d.get("jahr")) for d in lstb if d.get("jahr")})
+        jahre = sorted(jahre_ag | {str(d.get("jahr")) for d in lstb if d.get("jahr")})
         summen[key] = {}
         for j in jahre:
             zj = [z for z in zeilen if z["ag"] == key and z["monat"][:4] == j]
@@ -626,6 +677,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
                 "werte": s, "monate": sum(1 for z in zj if z["status"] == "da"),
                 "fehlt": sum(1 for z in zj if z["status"] == "fehlt"), "kommt": sum(1 for z in zj if z["status"] == "kommt"),
                 "ohne": sum(1 for z in zj if z["status"] == "ohne"),
+                "pause": sum(1 for z in zj if z["status"] == "pause"),
                 "sonder": sum(1 for d in gez if d.get("art") == "sonder"),
             }
             eintrag["lstb"] = _lstb_vergleich(int(j), lstb, s, e, heute, bool(gez))
@@ -664,7 +716,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
     lesen_sp = sp.get("lesen") or {}
     offen = _offene(arbeitgeber, zeilen, summen, ohne_monat, wirksam, heute, lesen_sp, einst)
     hinweise.extend(offen["hinweise"])
-    jahre_alle = sorted({z["monat"][:4] for z in zeilen} | set(gesamt), reverse=True)
+    jahre_alle = sorted({z["monat"][:4] for z in zeilen if z["status"] != "pause"} | set(gesamt), reverse=True)
     return {
         "arbeitgeber": arbeitgeber, "zeilen": zeilen, "summen": summen, "gesamt": gesamt, "jahre": jahre_alle,
         "ohne_monat": [_dok_kurz(d) for d in sorted(ohne_monat, key=_reihenfolge)],
@@ -770,6 +822,8 @@ def _jahreswerte_pruefen(jahr: str, monat_zeile: dict[str, dict[str, Any]], e: d
     for m in monate_zwischen(erster, f"{jahr}-12"):
         z = monat_zeile.get(m)
         if not z or not z["gezaehlt"]:
+            if in_pause(m, e.get("pausen") or []):
+                continue  # Pause (ab 1.9.0): kein Gehalt – die Jahreswerte laufen ohne diesen Monat weiter
             if any(mm > m and mm[:4] == jahr for mm in monat_zeile):
                 return None  # Lücke vor späteren Monaten: das meldet schon „fehlt“
             break
@@ -896,13 +950,17 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
         if a.get("ende_vermutet"):
             m = a["ende_vermutet"]
             letzte = next((z for z in zeilen if z["ag"] == a["key"] and z["monat"] == m), None)
+            # nach einer Pause (ab 1.9.0): endete die Beschäftigung schon vor der Pause
+            wirksam_ende = _ende_mit_pausen(m, a.get("pausen") or [])[0]
+            bisher = (f"Nach der Pause bis {monat_name(m)} kam weder eine Abrechnung noch eine Gutschrift."
+                      if a.get("ende_nach_pause") else
+                      f"Die letzte Abrechnung ist von {monat_name(m)}; danach kam auch keine Gutschrift.")
             pruefen.append({"id": f"e:{a['key']}", "datum": monatsende(m).isoformat(),
                             "titel": f"{a['name']}: seit {monat_name(monat_plus(m, 1))} keine Abrechnung",
                             "unter": "Beschäftigung beendet?",
                             **_abrechnungen_felder(letzte["dokumente"] if letzte else [], mit_details=False),
-                            "hinweis": f"Die letzte Abrechnung ist von {monat_name(m)}; danach kam auch keine "
-                                       "Gutschrift. Ist die Beschäftigung beendet? Sonst fehlen die Monate seitdem.",
-                            "aktionen": [{"key": "ende", "name": f"Ja – Ende {monat_name(m)}",
+                            "hinweis": f"{bisher} Ist die Beschäftigung beendet? Sonst fehlen die Monate seitdem.",
+                            "aktionen": [{"key": "ende", "name": f"Ja – Ende {monat_name(wirksam_ende)}",
                                           "icon": "mdi:briefcase-off-outline", "haupt": True},
                                          {"key": "weiter", "name": "Nein, läuft weiter", "icon": "mdi:briefcase-outline"}]})
         for j, s in sorted((summen.get(a["key"]) or {}).items(), reverse=True):
@@ -1166,8 +1224,41 @@ def arbeitgeber_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
             if d.get(feld) and not m:
                 return {"ok": False, "fehler": f"{feld.capitalize()} bitte als JJJJ-MM, z. B. 2019-04."}
             e[feld] = m
+    text = "Gespeichert."
+    # Deaktivieren / wieder aktivieren / Pausen (ab 1.9.0)
+    if "deaktivieren" in d:
+        m = monat_ok(d.get("deaktivieren"))
+        if not m:
+            return {"ok": False, "fehler": "Letzter Monat bitte als JJJJ-MM, z. B. 2026-08."}
+        e["ende"], e["weiter"] = m, False
+        text = "deaktiviert"
+    if "wieder_ab" in d:
+        m = monat_ok(d.get("wieder_ab"))
+        if not m:
+            return {"ok": False, "fehler": "Ab wann bitte als JJJJ-MM, z. B. 2027-04."}
+        if not e["ende"]:
+            return {"ok": False, "fehler": "Der Arbeitgeber ist nicht deaktiviert."}
+        von, bis = monat_plus(e["ende"], 1), monat_plus(m, -1)
+        text = f"Wieder aktiv ab {monat_name(m)}."
+        if von <= bis:
+            e["pausen"] = [*e["pausen"], {"von": von, "bis": bis}]
+            text += f" {_zeitraum_name(von, bis)} zählt als Pause."
+        e["ende"], e["weiter"] = "", False
+    if d.get("pause_von") or d.get("pause_bis"):
+        von, bis = monat_ok(d.get("pause_von")), monat_ok(d.get("pause_bis"))
+        if not von or not bis:
+            return {"ok": False, "fehler": "Pause bitte mit „von“ und „bis“ als JJJJ-MM, z. B. 2026-01 bis 2026-03."}
+        if bis < von:
+            return {"ok": False, "fehler": "Die Pause endet vor ihrem Beginn."}
+        e["pausen"] = [*e["pausen"], {"von": von, "bis": bis}]
+    if monat_ok(d.get("pause_weg")):
+        e["pausen"] = [p for p in e["pausen"] if p["von"] != monat_ok(d["pause_weg"])]
+    e["pausen"] = _pausen_sauber(e["pausen"])
+    e["ende"], e["pausen"] = _ende_mit_pausen(e["ende"], e["pausen"])
     if e["beginn"] and e["ende"] and e["ende"] < e["beginn"]:
         return {"ok": False, "fehler": "Das Ende liegt vor dem Beginn."}
+    if text == "deaktiviert":
+        text = f"Deaktiviert – nach {monat_name(e['ende'])} wird nichts mehr erwartet."
     if "zahlung" in d:
         e["zahlung"] = "voraus" if d.get("zahlung") == "voraus" else "ende"
     for feld in ("aus", "weiter"):
@@ -1184,7 +1275,15 @@ def arbeitgeber_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
     if str(d.get("ohne_lstb_weg") or "").isdigit():
         e["ohne_lstb"] = [j for j in e["ohne_lstb"] if j != int(d["ohne_lstb_weg"])]
     sp["arbeitgeber"][key] = _ag_sauber(e)
-    return {"ok": True, "text": "Gespeichert."}
+    return {"ok": True, "text": text, "ende": e["ende"]}
+
+
+def _zeitraum_name(von: str, bis: str) -> str:
+    if von == bis:
+        return monat_name(von)
+    if von[:4] == bis[:4]:
+        return f"{MONATE_L[int(von[5:7]) - 1]} bis {monat_name(bis)}"
+    return f"{monat_name(von)} bis {monat_name(bis)}"
 
 
 def einstellungen_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
@@ -1223,8 +1322,10 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
             beginn = ag_eintrag(sp, key)["beginn"]
             if beginn and ende < beginn:
                 return {"ok": False, "fehler": "Das Ende läge vor dem Beginn – bitte in der Karte einstellen."}
-            arbeitgeber_setzen(sp, {"key": key, "ende": ende, "weiter": False})
-            return {"ok": True, "text": f"Ende auf {monat_name(ende)} gesetzt."}
+            r = arbeitgeber_setzen(sp, {"key": key, "ende": ende, "weiter": False})
+            if not r.get("ok"):
+                return r
+            return {"ok": True, "text": f"Ende auf {monat_name(r.get('ende') or ende)} gesetzt."}
         return {"ok": False, "fehler": "Unbekannte Aktion."}
     if art == "l" and len(teile) == 3 and teile[2].isdigit():
         key, j = teile[1], teile[2]
@@ -1246,8 +1347,10 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
         if aktion == "ende":
             if not a or not a.get("ende_vermutet"):
                 return {"ok": False, "fehler": "Dazu gibt es nichts mehr zu entscheiden."}
-            arbeitgeber_setzen(sp, {"key": teile[1], "ende": a["ende_vermutet"], "weiter": False})
-            return {"ok": True, "text": f"Ende auf {monat_name(a['ende_vermutet'])} gesetzt."}
+            r = arbeitgeber_setzen(sp, {"key": teile[1], "ende": a["ende_vermutet"], "weiter": False})
+            if not r.get("ok"):
+                return r
+            return {"ok": True, "text": f"Ende auf {monat_name(r.get('ende') or a['ende_vermutet'])} gesetzt."}
         if aktion == "weiter":
             arbeitgeber_setzen(sp, {"key": teile[1], "weiter": True})
             return {"ok": True, "text": "Läuft weiter – fehlende Monate stehen jetzt unter „Fehlende Gehaltsabrechnungen“."}
@@ -1717,6 +1820,9 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
                                                              for f in LSTB_FELDER},
         "bescheinigung_ohne_jahr": sum(1 for d in lstb if not d.get("jahr")),
         "arbeitgeber": len(erg.get("arbeitgeber") or []), "monate": status, "konto": erg.get("konto") or {},
+        # ab 1.9.0: deaktivierte Arbeitgeber (Ende gesetzt) und Pausen
+        "deaktiviert": sum(1 for a in erg.get("arbeitgeber") or [] if a.get("ende")),
+        "pausen": sum(len(a.get("pausen") or []) for a in erg.get("arbeitgeber") or []),
         "bank_zugeordnet": erg.get("bank_zugeordnet", 0), "absender_ohne_abrechnung": len(erg.get("fremde") or []),
         "lstb_vergleich": lstb_vergleich, "offen": erg.get("offen") or {},
         "mit_personalnummer": sum(1 for d in abr if d.get("pnr")),

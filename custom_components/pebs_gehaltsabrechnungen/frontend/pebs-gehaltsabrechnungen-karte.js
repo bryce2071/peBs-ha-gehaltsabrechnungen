@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.8.1";
+  const VERSION = "1.9.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -45,6 +45,13 @@
     const mo = Number(m.slice(5, 7));
     return `${m}-${String(new Date(j, mo, 0).getDate()).padStart(2, "0")}`;
   };
+  // JJJJ-MM plus n Monate (ab 1.9)
+  const monatPlus = (m, n) => {
+    const x = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + n;
+    return `${String(Math.floor(x / 12)).padStart(4, "0")}-${String((x % 12) + 1).padStart(2, "0")}`;
+  };
+  const MONAT_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+  const zeitraumL = (von, bis) => (von === bis ? monatL(von) : von.slice(0, 4) === bis.slice(0, 4) ? `${MONATE_L[Number(von.slice(5, 7)) - 1]} – ${monatL(bis)}` : `${monatL(von)} – ${monatL(bis)}`);
   const pfadOk = (p) => typeof p === "string" && p.length <= 300 && /^\/[^/\\\s<>"'`][^\\\s<>"'`]*$/.test(p);
   const urlOk = (u) => typeof u === "string" && /^https?:\/\/[^\s<>"'`]+$/.test(u);
   // Zahl aus einem Eingabefeld: „1.234,5“, „48,12“, „48.12“
@@ -64,7 +71,9 @@
     ohne: { icon: "mdi:minus-circle-outline", farbe: "var(--secondary-text-color)", text: "gibt es nicht" },
     vorher: { icon: "mdi:circle-small", farbe: "var(--secondary-text-color)", text: "vor Beginn" },
     nachher: { icon: "mdi:circle-small", farbe: "var(--secondary-text-color)", text: "nach Ende" },
+    pause: { icon: "mdi:pause-circle-outline", farbe: "var(--secondary-text-color)", text: "pausiert" }, // ab 1.9
   };
+  const NICHT_ERWARTET = ["vorher", "nachher", "pause"];
   const KONTO = {
     ok: { icon: "mdi:bank-check", farbe: GRUEN, text: "Gutschrift passt" },
     quittiert: { icon: "mdi:bank-check", farbe: "var(--secondary-text-color)", text: "Gutschrift weicht ab – „passt so“ bestätigt" },
@@ -107,6 +116,13 @@
     .ag-kopf { padding:10px 12px 4px; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
     .ag-kopf .n { font-weight:600; }
     .ag-kopf .u { font-size:.76rem; color:var(--secondary-text-color); }
+    .ag-kopf .rechts { margin-left:auto; align-self:center; }
+    .ag > .form { margin:4px 12px 10px; }
+    .zeile.s-pause { cursor:default; opacity:.7; }
+    .inaktiv { border:1px dashed var(--divider-color); border-radius:14px; margin:10px 0; padding:6px 12px; }
+    .inaktiv-z { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:.84rem; color:var(--secondary-text-color); padding:4px 0; }
+    .inaktiv-z b { color:var(--primary-text-color); }
+    .inaktiv-z .rechts { margin-left:auto; }
     .tabelle { padding:0 8px 8px; }
     .zeile { display:grid; grid-template-columns:38px 22px repeat(5, minmax(0, 1fr)) 22px; gap:2px 6px; align-items:center; padding:7px 4px; border-bottom:1px solid var(--divider-color); cursor:pointer; font-size:.86rem; }
     .zeile.kopfz { cursor:default; font-size:.72rem; color:var(--secondary-text-color); font-weight:600; padding-top:4px; }
@@ -2533,7 +2549,7 @@
 
     _jahre() {
       const keys = new Set(this._arbeitgeber().map((a) => a.key));
-      const jahre = new Set((this._d?.zeilen || []).filter((z) => keys.has(z.ag) && !["vorher", "nachher"].includes(z.status)).map((z) => z.monat.slice(0, 4)));
+      const jahre = new Set((this._d?.zeilen || []).filter((z) => keys.has(z.ag) && !NICHT_ERWARTET.includes(z.status)).map((z) => z.monat.slice(0, 4)));
       for (const a of this._arbeitgeber()) for (const j of Object.keys(this._d?.summen?.[a.key] || {})) jahre.add(j);
       return [...jahre].sort().reverse();
     }
@@ -2614,7 +2630,7 @@
       const jahre = this._jahre();
       if (!jahre.includes(this._jahr)) this._jahr = this._standardJahr();
       const zeigen = ags.filter((a) => !a.aus || this._ag === a.key);
-      const imJahr = zeigen.filter((a) => this._zeilen(a.key, this._jahr).some((z) => !["vorher", "nachher"].includes(z.status)) || this._d.summen?.[a.key]?.[this._jahr]);
+      const imJahr = zeigen.filter((a) => this._zeilen(a.key, this._jahr).some((z) => !NICHT_ERWARTET.includes(z.status)) || this._d.summen?.[a.key]?.[this._jahr]);
       const agChips = imJahr.length > 1 || (this._ag !== "alle")
         ? `<div class="chips"><button class="${this._ag === "alle" ? "an" : ""}" data-aktion="ag|alle">Alle</button>${imJahr.map((a) => `<button class="${this._ag === a.key ? "an" : ""}" data-aktion="ag|${esc(a.key)}">${esc(a.name)}</button>`).join("")}</div>` : "";
       teile.push(`<div class="leiste"><div class="chips">${jahre.map((j) => {
@@ -2625,6 +2641,7 @@
       teile.push(this._ueberblickHtml(auswahl));
       for (const a of auswahl) teile.push(this._agHtml(a));
       if (!auswahl.length) teile.push(`<div class="leer">Für ${esc(this._jahr)} gibt es keine Abrechnungen.</div>`);
+      if (this._ag === "alle") teile.push(this._inaktivHtml(zeigen, imJahr));
       teile.push(this._ohneMonatHtml());
       return teile.join("");
     }
@@ -2711,16 +2728,95 @@
     _agHtml(a) {
       const zeilen = this._zeilen(a.key, this._jahr).filter((z) => !["vorher", "nachher"].includes(z.status) || z.dokumente?.length);
       const s = this._d.summen?.[a.key]?.[this._jahr] || {};
-      const zeitraum = [a.beginn || a.erste ? `seit ${monatL(a.beginn || a.erste)}` : "", a.ende ? `bis ${monatL(a.ende)}` : a.ende_vermutet ? `zuletzt ${monatL(a.ende_vermutet)}` : ""].filter(Boolean).join(" · ");
+      const seit = a.seit || a.beginn || a.erste;
+      const zeitraum = [seit ? `seit ${monatL(seit)}` : "", a.ende ? `bis ${monatL(a.ende)}` : a.ende_vermutet ? `zuletzt ${monatL(a.ende_vermutet)}` : ""].filter(Boolean).join(" · ");
       const kopfzeile = `<div class="zeile kopfz"><span>Monat</span><span></span><span class="z">Brutto</span><span class="z c-s">Steuern</span><span class="z c-v">Sozialabg.</span><span class="z c-n">Netto</span><span class="z">Auszahlung</span><span></span></div>`;
       const w = s.werte || {};
       const summe = zeilen.length ? `<div class="zeile summe"><span>Σ</span><span></span><span class="z">${eur(ok(w.brutto) ? w.brutto : w.steuer_brutto, 0)}</span><span class="z c-s">${eur(w.steuern, 0)}</span><span class="z c-v">${eur(w.sozial, 0)}</span><span class="z c-n">${eur(w.netto, 0)}</span><span class="z">${eur(w.auszahlung, 0)}</span><span></span></div>` : "";
       return `<div class="ag ${a.aus ? "aus" : ""}">
-        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}</div>
+        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}${this._deaktiviert(a) ? `<span class="marke">deaktiviert</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}${this._aktivKnopf(a)}</div>
+        ${this._deaktFormHtml(a)}
         ${this._unklarNotiz(a)}${a.unklar ? "" : this._kontoNotiz(a)}
-        <div class="tabelle">${kopfzeile}${zeilen.map((z) => this._zeileHtml(z)).join("")}${summe}</div>
+        <div class="tabelle">${kopfzeile}${this._mitPausen(zeilen).map((z) => (z.pause ? this._pauseHtml(z) : this._zeileHtml(z))).join("")}${summe}</div>
         ${this._lstbHtml(a, s.lstb)}
       </div>`;
+    }
+
+    // ------------------------------------------------------------------ Deaktivieren und Pausen (ab 1.9)
+    _jetztM() {
+      return String(this._d?.heute || new Date().toISOString()).slice(0, 7);
+    }
+
+    _deaktiviert(a) {
+      return !!a.ende && a.ende < this._jetztM();
+    }
+
+    _aktivKnopf(a, klasse = "rechts", ort = "jahr") {
+      if (a.unklar) return "";
+      return a.ende
+        ? `<button class="k mini ${klasse}" data-aktion="aktiv|${esc(a.key)}|${ort}" title="Arbeitest du wieder dort? Ab dann werden die Abrechnungen wieder erwartet."><ha-icon icon="mdi:briefcase-check-outline"></ha-icon>Wieder aktivieren</button>`
+        : `<button class="k mini ${klasse}" data-aktion="deakt|${esc(a.key)}|${ort}" title="Arbeitest du dort nicht mehr? Danach wird nichts mehr erwartet."><ha-icon icon="mdi:briefcase-off-outline"></ha-icon>Deaktivieren</button>`;
+    }
+
+    // Aufeinanderfolgende Pausenmonate ohne Dokument werden eine Zeile
+    _mitPausen(zeilen) {
+      const aus = [];
+      for (const z of zeilen) {
+        const letzte = aus[aus.length - 1];
+        if (z.status === "pause" && !z.dokumente?.length) {
+          if (letzte?.pause && monatPlus(letzte.bis, 1) === z.monat) letzte.bis = z.monat;
+          else aus.push({ pause: true, von: z.monat, bis: z.monat });
+        } else aus.push(z);
+      }
+      return aus;
+    }
+
+    _pauseHtml(p) {
+      const st = STATUS.pause;
+      const text = p.von === p.bis ? "pausiert – keine Abrechnung erwartet" : `pausiert bis ${MONATE_L[Number(p.bis.slice(5, 7)) - 1]} – keine Abrechnung erwartet`;
+      return `<div class="zeile s-pause" title="Pause: ${esc(zeitraumL(p.von, p.bis))}"><span class="m">${monatK(p.von)}</span><ha-icon icon="${st.icon}" style="color:${st.farbe}"></ha-icon><span class="lang">${esc(text)}</span><span></span></div>`;
+    }
+
+    // Vorschläge für den letzten Monat: letzte Abrechnung, letzte Gutschrift, Vormonat
+    _deaktVorschlaege(a) {
+      const v = [];
+      if (a.letzte) v.push([a.letzte, "letzte Abrechnung"]);
+      if (a.gutschrift_bis && a.gutschrift_bis !== a.letzte) v.push([a.gutschrift_bis, "letzte Gutschrift"]);
+      const vormonat = monatPlus(this._jetztM(), -1);
+      if (!v.some(([m]) => m >= vormonat)) v.push([vormonat, "letzter Monat"]);
+      return v.sort((x, y) => x[0].localeCompare(y[0]));
+    }
+
+    _deaktFormHtml(a, ort = "jahr") {
+      const f = this._form;
+      if (!f || f.id !== a.key || !["deakt", "aktiv"].includes(f.art) || (f.ort || "jahr") !== ort) return "";
+      const k = esc(a.key);
+      const monat = esc(f.werte.monat || "");
+      if (f.art === "aktiv") {
+        return `<div class="form" data-key="${esc(`d:${a.key}`)}"><h4><ha-icon icon="mdi:briefcase-check-outline"></ha-icon>${esc(a.name)} wieder aktivieren</h4>
+          <div class="feld"><label><span>Wieder dort ab (JJJJ-MM)</span><input data-f="monat" value="${monat}" inputmode="numeric" placeholder="${esc(this._jetztM())}"></label></div>
+          <div class="klein">Ab diesem Monat werden die Abrechnungen wieder erwartet. Die Zeit nach ${esc(monatL(a.ende))} bis dahin zählt als <b>Pause</b> – dort fehlt nichts.</div>
+          <div class="knoepfe"><button class="k haupt" data-aktion="aktivSpeichern|${k}"><ha-icon icon="mdi:briefcase-check-outline"></ha-icon>Wieder aktivieren</button><button class="k" data-aktion="formWeg"><ha-icon icon="mdi:close"></ha-icon>Abbrechen</button></div>
+        </div>`;
+      }
+      const chips = this._deaktVorschlaege(a).map(([m, text]) => `<button class="k mini ${f.werte.monat === m ? "haupt" : ""}" data-aktion="deaktMonat|${k}|${m}">${esc(monatL(m))} · ${esc(text)}</button>`).join("");
+      return `<div class="form" data-key="${esc(`d:${a.key}`)}"><h4><ha-icon icon="mdi:briefcase-off-outline"></ha-icon>${esc(a.name)} deaktivieren</h4>
+        <div class="klein">In welchem Monat hast du zuletzt dort gearbeitet?</div>
+        <div class="knoepfe">${chips}</div>
+        <div class="feld"><label><span>Letzter Monat (JJJJ-MM)</span><input data-f="monat" value="${monat}" inputmode="numeric" placeholder="JJJJ-MM"></label></div>
+        <div class="klein">Danach wird nichts mehr erwartet: keine fehlenden Abrechnungen, keine Erinnerungen im peBs Assistenten, keine Lohnsteuerbescheinigung für die Jahre danach. Alles bis dahin bleibt samt Summen – fehlt davor eine Abrechnung, bleibt sie als fehlend stehen. Arbeitest du wieder dort, tippst du auf „Wieder aktivieren“; die Zeit dazwischen zählt dann als Pause.</div>
+        <div class="knoepfe"><button class="k haupt" data-aktion="deaktSpeichern|${k}"><ha-icon icon="mdi:briefcase-off-outline"></ha-icon>Deaktivieren</button><button class="k" data-aktion="formWeg"><ha-icon icon="mdi:close"></ha-icon>Abbrechen</button></div>
+        <div class="klein" style="margin-top:8px">Oder ganz <b>ausblenden</b>: Dann wird auch nichts Früheres geprüft, und der Arbeitgeber zählt nicht in den Summen – etwa ein Gehalt, um das du dich nicht kümmern willst.</div>
+        <div class="knoepfe"><button class="k" data-aktion="ausblenden|${k}"><ha-icon icon="mdi:eye-off-outline"></ha-icon>Ausblenden</button></div>
+      </div>`;
+    }
+
+    // Deaktivierte Arbeitgeber in den Jahren nach ihrem Ende: eine Zeile zum Wiederfinden
+    _inaktivHtml(zeigen, imJahr) {
+      const drin = new Set(imJahr.map((a) => a.key));
+      const liste = zeigen.filter((a) => a.ende && !a.aus && !a.unklar && !drin.has(a.key) && a.ende.slice(0, 4) < this._jahr);
+      if (!liste.length) return "";
+      return `<div class="inaktiv">${liste.map((a) => `<div class="inaktiv-z"><ha-icon icon="mdi:briefcase-off-outline"></ha-icon><span><b>${esc(a.name)}</b> · deaktiviert, zuletzt ${esc(monatL(a.ende))}</span>${this._aktivKnopf(a)}</div>${this._deaktFormHtml(a)}`).join("")}</div>`;
     }
 
     _unklarNotiz(a) {
@@ -2924,7 +3020,8 @@
         ${(this._d.arbeitgeber || []).filter((a) => !a.unklar).map((a) => this._agEinstHtml(a)).join("")}
         ${this._hilfe("einst", "Was bedeuten die Einstellungen?", [
           "<b>Nur Administratoren</b>: Gehaltsdaten sehen und ändern nur Benutzer mit Administratorrechten – für alle anderen meldet die Karte „nur für Administratoren“. Der Sensor zeigt nur die Zahl der fehlenden Abrechnungen, keine Beträge.",
-          "<b>Beginn und Ende</b> je Arbeitgeber legen fest, welche Monate erwartet werden. Ohne Beginn zählt die erste Abrechnung in Paperless. Kommt drei fällige Monate lang weder Abrechnung noch Gutschrift, fragt der Assistent, ob die Beschäftigung beendet ist.",
+          "<b>Beginn und Ende</b> je Arbeitgeber legen fest, welche Monate erwartet werden. Ohne Beginn zählt die erste Abrechnung in Paperless. Kommt drei fällige Monate lang weder Abrechnung noch Gutschrift, fragt der Assistent, ob die Beschäftigung beendet ist. Ein Ende heißt <b>deaktiviert</b>: Danach wird nichts mehr erwartet – schneller geht es mit „Deaktivieren“ oben am Arbeitgeber (neu in 1.9).",
+          "<b>Pausen</b> (neu in 1.9): Zeiten, in denen du dort nicht gearbeitet hast (z. B. Saisonarbeit, Auszeit ohne Abrechnung) – in diesen Monaten wird nichts erwartet, und die Rückfrage „Beschäftigung beendet?“ zählt sie nicht mit. Pausen entstehen beim „Wieder aktivieren“ aus der Zeit zwischen Ende und neuem Beginn, oder du trägst sie mit „Pause von/bis“ ein und speicherst; „entfernen“ nimmt eine zurück. Reicht eine Pause bis an das Ende, endete die Beschäftigung schon vor der Pause.",
           "<b>Suchwort fürs Konto</b>: Damit werden die Gutschriften in peBs Kontoauszüge gefunden (Vorschlag: das längste Wort des Namens). <b>Zahltag</b> „im Voraus“ z. B. für Beamte – sonst kommt das Gehalt zum Monatsende oder danach.",
           "<b>Zusammenfassen</b>: dieselbe Firma unter zwei Namen in Paperless (z. B. nach einer Umfirmierung) – die Abrechnungen zählen dann zusammen.",
           "<b>Ausblenden</b>: Arbeitgeber wird nicht geprüft und zählt nicht in den Summen (z. B. ein alter Minijob).",
@@ -2938,15 +3035,16 @@
       const key = `a:${a.key}`;
       const auf = this._offen.has(key);
       const f = this._form?.art === "ag" && this._form.id === a.key ? this._form.werte : null;
-      const kopf = `<div class="zeile" style="grid-template-columns:minmax(0,1fr) auto" data-aktion="agAuf|${esc(a.key)}"><span><b>${esc(a.name)}</b>${a.person ? ` · ${esc(a.person)}` : ""}<div class="klein">${a.anzahl} Abrechnungen${a.erste ? ` · ${esc(monatL(a.erste))} – ${esc(monatL(a.letzte))}` : ""}${a.aus ? " · ausgeblendet" : ""}${a.gleich ? ` · zusammengefasst mit ${esc(this._agName(a.gleich))}` : ""}</div></span><ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></div>`;
+      const pausen = a.pausen || [];
+      const kopf = `<div class="zeile" style="grid-template-columns:minmax(0,1fr) auto" data-aktion="agAuf|${esc(a.key)}"><span><b>${esc(a.name)}</b>${a.person ? ` · ${esc(a.person)}` : ""}<div class="klein">${a.anzahl} Abrechnungen${a.erste ? ` · ${esc(monatL(a.erste))} – ${esc(monatL(a.letzte))}` : ""}${a.ende ? ` · ${this._deaktiviert(a) ? "deaktiviert, " : ""}bis ${esc(monatL(a.ende))}` : ""}${pausen.length ? ` · ${pausen.length} ${pausen.length === 1 ? "Pause" : "Pausen"}` : ""}${a.aus ? " · ausgeblendet" : ""}${a.gleich ? ` · zusammengefasst mit ${esc(this._agName(a.gleich))}` : ""}</div></span><ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></div>`;
       if (!auf) return kopf;
-      const w = f || { name: a.name === a.paperless_name ? "" : a.name, person: a.person || "", beginn: a.beginn || "", ende: a.ende || "", suchwort: a.suchwort_eigen ? a.suchwort : "", zahlung: a.zahlung || "ende", gleich: a.gleich || "", aus: !!a.aus, weiter: !!a.weiter };
+      const w = f || { name: a.name === a.paperless_name ? "" : a.name, person: a.person || "", beginn: a.beginn || "", ende: a.ende || "", suchwort: a.suchwort_eigen ? a.suchwort : "", zahlung: a.zahlung || "ende", gleich: a.gleich || "", aus: !!a.aus, weiter: !!a.weiter, pause_von: "", pause_bis: "" };
       const andere = (this._d.arbeitgeber || []).filter((x) => x.key !== a.key);
       return `${kopf}<div class="form" data-key="${esc(key)}">
         <div class="feld">
           <label><span>Name (leer = aus Paperless)</span><input data-f="name" value="${esc(w.name)}" placeholder="${esc(a.paperless_name || "")}" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Person</span><input data-f="person" value="${esc(w.person)}" placeholder="für wen" data-aktion="agForm|${esc(a.key)}"></label>
-          <label><span>Beginn (JJJJ-MM)</span><input data-f="beginn" value="${esc(w.beginn)}" placeholder="${esc(a.erste || "erste Abrechnung")}" data-aktion="agForm|${esc(a.key)}"></label>
+          <label><span>Beginn (JJJJ-MM)</span><input data-f="beginn" value="${esc(w.beginn)}" placeholder="${esc(a.seit || a.erste || "erste Abrechnung")}" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Ende (JJJJ-MM)</span><input data-f="ende" value="${esc(w.ende)}" placeholder="läuft noch" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Suchwort fürs Konto</span><input data-f="suchwort" value="${esc(w.suchwort)}" placeholder="${esc(a.suchwort || "")}" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Zahltag</span><select data-f="zahlung" data-aktion="agForm|${esc(a.key)}"><option value="ende"${w.zahlung !== "voraus" ? " selected" : ""}>zum Monatsende oder danach</option><option value="voraus"${w.zahlung === "voraus" ? " selected" : ""}>im Voraus (z. B. Beamte)</option></select></label>
@@ -2955,7 +3053,13 @@
         <label class="haken"><input type="checkbox" data-f="aus" ${w.aus ? "checked" : ""} data-aktion="agForm|${esc(a.key)}"> Ausblenden (nicht prüfen, nicht in den Summen)</label>
         <label class="haken"><input type="checkbox" data-f="weiter" ${w.weiter ? "checked" : ""} data-aktion="agForm|${esc(a.key)}"> Läuft weiter (nicht als beendet vermuten)</label>
         ${(a.ohne || []).length ? `<div class="klein">Ohne Abrechnung: ${a.ohne.map((m) => `${esc(monatL(m))} <button class="k mini" data-aktion="ohneWeg|${esc(a.key)}|${m}">doch erwarten</button>`).join(" ")}</div>` : ""}
-        <div class="knoepfe"><button class="k haupt" data-aktion="agSpeichern|${esc(a.key)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button></div>
+        <div class="klein" style="margin-top:6px"><b>Pausen</b> – Zeit ohne Arbeit dort, nichts wird erwartet${pausen.length ? ": " : " (noch keine)."}${pausen.map((p) => `${esc(zeitraumL(p.von, p.bis))} <button class="k mini" data-aktion="pauseWeg|${esc(a.key)}|${esc(p.von)}">entfernen</button>`).join(" ")}</div>
+        <div class="feld">
+          <label><span>Pause von (JJJJ-MM)</span><input data-f="pause_von" value="${esc(w.pause_von || "")}" placeholder="z. B. 2026-01" inputmode="numeric" data-aktion="agForm|${esc(a.key)}"></label>
+          <label><span>Pause bis (JJJJ-MM)</span><input data-f="pause_bis" value="${esc(w.pause_bis || "")}" placeholder="z. B. 2026-03" inputmode="numeric" data-aktion="agForm|${esc(a.key)}"></label>
+        </div>
+        <div class="knoepfe"><button class="k haupt" data-aktion="agSpeichern|${esc(a.key)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>${a.unklar ? "" : this._aktivKnopf(a, "", "einst")}</div>
+        ${this._deaktFormHtml(a, "einst")}
       </div>`;
     }
 
@@ -2977,6 +3081,7 @@
         "<b>Woher:</b> alle Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus Paperless – Dokumenttyp „Gehaltsabrechnung“ (auch Lohn-, Entgelt-, Verdienstabrechnung, Bezügemitteilung …) bzw. „Lohnsteuerbescheinigung“, dazu Dokumente ohne Typ mit passendem Titel. Die Integration liest nur.",
         "<b>Hochladen</b> immer über den peBs Assistenten (Knopf oben oder in der Zeile) – nach der Texterkennung legt er die Abrechnung in Paperless ab, und sie zählt hier mit. Was direkt in Paperless landet, zählt genauso.",
         "<b>Vollständig?</b> Je Arbeitgeber wird jeder Monat vom Beginn bis heute erwartet. Fehlend heißt: keine Abrechnung, 20 Tage nach Monatsende. Fehlende Monate stehen auch im Assistenten unter „Zu entscheiden“ – dort hochladen oder „gibt es nicht“ (z. B. Elternzeit).",
+        "<b>Arbeitgeber deaktivieren</b> (neu in 1.9): Arbeitest du bei einem Arbeitgeber gerade nicht mehr, tippe oben rechts an seinem Kasten auf <b>Deaktivieren</b> und wähle den letzten Monat, in dem du dort gearbeitet hast – vorgeschlagen werden die letzte Abrechnung und die letzte Gutschrift. Danach wird nichts mehr erwartet: keine fehlenden Abrechnungen, keine Erinnerungen im peBs Assistenten, keine Lohnsteuerbescheinigung für die Jahre danach. Alles bis dahin bleibt samt Summen; fehlt davor eine Abrechnung, bleibt sie fehlend (gab es dort nie welche, wähle einen früheren Monat oder <b>Ausblenden</b>). In den Jahren danach steht der Arbeitgeber unten als „deaktiviert“. <b>Wieder aktivieren</b> fragt, ab wann du wieder dort arbeitest – die Monate dazwischen zählen als <b>Pause</b> (<ha-icon icon=\"mdi:pause-circle-outline\" style=\"--mdc-icon-size:15px\"></ha-icon> „pausiert“, nichts erwartet). Pausen, z. B. bei Saisonarbeit, lassen sich auch im Zahnrad beim Arbeitgeber eintragen.",
         "<b>Mehrere im Monat:</b> Eine Korrektur ersetzt den Monat, eine Sonderzahlung zählt dazu, doppelt Abgelegtes zählt einmal. Zwei verschiedene ohne Kennzeichnung kommen zur Entscheidung in den Assistenten.",
         "<b>Arbeitgeber:</b> der Korrespondent in Paperless – heißt er nur allgemein (z. B. „Arbeitgeber“), benennt ihn der Absender der passenden Gehaltsgutschrift im Konto. Von dessen erster Gutschrift an wird jeder Monat erwartet. Gehaltseingänge ohne passende Abrechnung stehen oben unter „Gehaltseingänge ohne Abrechnung“. Gehören Abrechnungen mit allgemeinem Korrespondenten laut Konto zu mehreren Arbeitgebern, wird nicht geraten: die nicht zuordenbaren stehen unter „Arbeitgeber unklar“ und im Assistenten unter „Zu entscheiden“ – einmal zuordnen, dann zählen sie beim richtigen Arbeitgeber.",
         "<b>Personalnummern:</b> Stehen beim selben Arbeitgeber verschiedene Personalnummern (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe – „(Pers.-Nr. …12)“ zeigt nur die letzten zwei Ziffern. Name und Person je Reihe im Zahnrad; eine falsch einsortierte Abrechnung über Korrigieren › Arbeitgeber umhängen.",
@@ -3035,7 +3140,7 @@
 
     _a_einst() {
       this._einst = !this._einst;
-      if (!this._einst && ["einst", "ag"].includes(this._form?.art)) this._form = null;
+      if (!this._einst && (["einst", "ag"].includes(this._form?.art) || this._form?.ort === "einst")) this._form = null;
       this._darstellen();
     }
 
@@ -3171,11 +3276,62 @@
       const daten = { key, name: String(w.name || "").trim(), person: String(w.person || "").trim(), beginn: String(w.beginn || "").trim(), ende: String(w.ende || "").trim(),
         suchwort: String(w.suchwort || "").trim(), zahlung: w.zahlung === "voraus" ? "voraus" : "ende", aus: !!w.aus, weiter: !!w.weiter };
       if ("gleich" in w) daten.gleich = w.gleich || "";
+      // Pause von Hand (ab 1.9)
+      const pv = String(w.pause_von || "").trim();
+      const pb = String(w.pause_bis || "").trim();
+      if (pv || pb) {
+        if (!MONAT_RE.test(pv) || !MONAT_RE.test(pb)) return this._sp.speichern(knopf, async () => "Pause bitte mit „von“ und „bis“ als JJJJ-MM, z. B. 2026-01 bis 2026-03.");
+        if (pb < pv) return this._sp.speichern(knopf, async () => "Die Pause endet vor ihrem Beginn.");
+        daten.pause_von = pv;
+        daten.pause_bis = pb;
+      }
       return this._speichern(knopf, "arbeitgeber", daten, () => { this._form = null; });
     }
 
     async _a_ohneWeg(key, monat, knopf) {
       return this._speichern(knopf, "arbeitgeber", { key, ohne_weg: monat });
+    }
+
+    // Deaktivieren und wieder aktivieren (ab 1.9)
+    _a_deakt(key, ort) {
+      const a = (this._d.arbeitgeber || []).find((x) => x.key === key);
+      if (!a) return;
+      const v = this._deaktVorschlaege(a);
+      // Nur ein Vorschlag: gleich ausgewählt – bei mehreren entscheidest du (die Folgen sind verschieden)
+      this._form = { art: "deakt", id: key, ort: ort || "jahr", werte: { monat: v.length === 1 ? v[0][0] : "" } };
+      this._darstellen();
+    }
+
+    _a_deaktMonat(key, monat) {
+      if (this._form?.art !== "deakt" || this._form.id !== key) return;
+      this._form.werte.monat = monat;
+      this._darstellen();
+    }
+
+    async _a_deaktSpeichern(key, _x, knopf) {
+      const m = String(this._form?.werte?.monat || "").trim();
+      if (!m) return this._sp.speichern(knopf, async () => "Bitte den letzten Monat wählen, in dem du dort gearbeitet hast.");
+      if (!MONAT_RE.test(m)) return this._sp.speichern(knopf, async () => "Letzter Monat bitte als JJJJ-MM, z. B. 2026-08.");
+      return this._speichern(knopf, "arbeitgeber", { key, deaktivieren: m }, () => { this._form = null; });
+    }
+
+    _a_aktiv(key, ort) {
+      this._form = { art: "aktiv", id: key, ort: ort || "jahr", werte: { monat: this._jetztM() } };
+      this._darstellen();
+    }
+
+    async _a_aktivSpeichern(key, _x, knopf) {
+      const m = String(this._form?.werte?.monat || "").trim();
+      if (!MONAT_RE.test(m)) return this._sp.speichern(knopf, async () => "Ab wann bitte als JJJJ-MM, z. B. 2027-04.");
+      return this._speichern(knopf, "arbeitgeber", { key, wieder_ab: m }, () => { this._form = null; });
+    }
+
+    async _a_ausblenden(key, _x, knopf) {
+      return this._speichern(knopf, "arbeitgeber", { key, aus: true }, () => { this._form = null; });
+    }
+
+    async _a_pauseWeg(key, von, knopf) {
+      return this._speichern(knopf, "arbeitgeber", { key, pause_weg: von });
     }
 
     // Speichern über einen Dienst: Knopf blinkt, danach ✓ oder ✗ mit Grund

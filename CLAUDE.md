@@ -66,6 +66,15 @@
     herkunft) mit `call.context` auf (`async_dienst(…, kontext)`) und vergisst danach `gelesen`, `korrekturen` und
     `lesen` der Kennung. Ändern sich Dienst, Felder oder Antwort im Assistenten (`kern._ueberall_loeschen`), hier
     mitziehen. `korrektur_setzen` speichert keine Korrektur mehr, in der nur noch „geändert“ stünde.
+  - Ab 1.9.0 – Deaktivieren und Pausen: Arbeitgeber-Feld `pausen` (Liste `{von, bis}`, `_pausen_sauber` sortiert und
+    legt Überlappendes zusammen, höchstens `MAX_PAUSEN`). `arbeitgeber_setzen` mit `deaktivieren` (letzter Monat →
+    `ende`, `weiter` aus), `wieder_ab` (Zeit nach dem Ende bis zum Vormonat wird Pause, `ende` leer), `pause_von`/
+    `pause_bis`, `pause_weg`; danach `_ende_mit_pausen` (Pausen nach dem Ende fallen weg, reicht eine Pause bis ans Ende,
+    rückt das Ende vor die Pause) – Antwort mit `ende`. In `auswerten`: Status `pause`, vermutetes Ende erst nach der
+    letzten vergangenen Pause (`ende_nach_pause`), Jahre nur aus Pause tauchen nicht auf, `_jahreswerte_pruefen` springt
+    über Pausen; je Arbeitgeber `seit` (Beginn vor „prüfen ab“), `gutschrift_bis` (letzter Monat mit Gutschrift),
+    `pausen`. Karte: „Deaktivieren“/„Wieder aktivieren“ im Kopf des Arbeitgebers (Formular `_deaktFormHtml`, `ort`
+    jahr|einst), Pausenmonate als eine Zeile (`_mitPausen`), deaktivierte in späteren Jahren unten (`_inaktivHtml`).
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
 
