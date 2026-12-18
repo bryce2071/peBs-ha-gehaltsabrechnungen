@@ -52,6 +52,12 @@
     vorschlag_weg; „Beträge nicht lesbar“ entfällt, solange ein Vorschlag offen ist), `_lesen_hinweis`/`_lesen_knopf`
     (`einstellungen.lesen_da` setzt der Kern nur für die Auswertung), `lesen_uebersicht` (Anzahlen für Karte und
     Diagnose `claude_liest`).
+  - Ab 1.8.0 – Vorschlag mit Tabelle: Feld `tabelle` am Eintrag `d:<pid>:vorschlag` (`_vorschlag_tabelle`: alles, was
+    Claude gelesen hat; normal = wird übernommen (die `felder`), `blass` = bleibt (gleich gelesen, von Hand, steht
+    nicht drauf), `unsicher` nur an übernommenen; Anzeige ab peBs Assistent 1.55.0). „Übernehmen“ (`vorschlag`, haupt)
+    ohne Formular – ohne `werte` nimmt `entscheiden` die Felder des Eintrags aus `erg` (`_angezeigte_werte`) –,
+    „Ändern“ (`vorschlag_aendern`, Formular) schickt `werte`. Ändert der Assistent `tabelle` oder die Regel „Hauptknopf
+    ohne Formular verschwindet bei offenem Formular“, hier mitziehen.
   - Ab 1.7.0 – „Beträge nicht lesbar“: Korrektur `ohne_werte` (Aktion `ohne_werte` „Ignorieren (ohne Beträge)“,
     zurück mit `wieder_fragen`; der Monat zählt, `braucht_lesen` nein, der Eintrag steht unter `verworfen`) und
     Aktion `loeschen` „Dokument überall löschen“ mit `frage` (`_loeschen_knopf`, nur mit `einstellungen.loeschen_da` –

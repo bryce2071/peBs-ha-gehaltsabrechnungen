@@ -1035,11 +1035,16 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
          "leer": "Alle Gehaltsabrechnungen sind da.", "eintraege": fehlt, "verworfen": verworfen_f},
         {"key": "pruefen", "titel": "Gehaltsabrechnungen prüfen", "icon": "mdi:file-search-outline",
          "text": "Was sich beim Einlesen nicht sicher klären ließ: zwei Abrechnungen in einem Monat, geschätzter Monat, "
-                 "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe. „Von "
-                 "Claude gelesen“: Claude hat einen Scan angesehen und schlägt die Werte vor – mit dem Dokument "
-                 "vergleichen, bei Bedarf ändern und übernehmen. „Dokument anzeigen“ zeigt die Abrechnung bzw. "
-                 "Bescheinigung im Eintrag – bei einer abweichenden Gutschrift die Abrechnung des Monats, darunter "
-                 "die Gutschrift mit ihrem Buchungstext; bei zwei Abrechnungen in einem Monat jede in ihrer Zeile.\n"
+                 "nicht lesbare Beträge, Gutschrift weicht ab, Lohnsteuerbescheinigung passt nicht zur Summe. „Dokument "
+                 "anzeigen“ zeigt die Abrechnung bzw. Bescheinigung im Eintrag – bei einer abweichenden Gutschrift die "
+                 "Abrechnung des Monats, darunter die Gutschrift mit ihrem Buchungstext; bei zwei Abrechnungen in einem "
+                 "Monat jede in ihrer Zeile.\n"
+                 "„Von Claude gelesen“: Claude hat einen Scan angesehen. Im Eintrag steht als kleine Tabelle alles, "
+                 "was Claude gelesen hat, rechts daneben, was bisher galt – fett, was neu oder anders ist, grau, was "
+                 "bleibt (gleich gelesen, von Hand eingetragen oder steht nicht drauf), orange mit ⚠, wo Claude "
+                 "unsicher war. Mit „Dokument anzeigen“ vergleichen. „Übernehmen“ speichert die fetten Werte (zurück "
+                 "in der Karte mit „Wie gelesen“), „Ändern“ öffnet sie als Felder zum Korrigieren und Speichern, "
+                 "„Neu lesen lassen“ schickt den Scan noch einmal an Claude, „Verwerfen“ lässt alles, wie es ist.\n"
                  "„Beträge nicht lesbar“ – „Speichern“: Brutto, Netto und Auszahlung selbst eintragen. „Ignorieren "
                  "(ohne Beträge)“: Der Monat zählt als da, nur fehlen seine Beträge in den Summen; die Frage kommt "
                  "nicht wieder (zurückholen unter „Verworfen“ mit „Wieder fragen“). „Keine Gehaltsabrechnung“: Das "
@@ -1287,7 +1292,11 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
                 return {"ok": False, "fehler": "Dazu gibt es keinen Vorschlag (mehr)."}
             st.update(entscheidung="verworfen", entschieden=zeit)
             return {"ok": True, "text": "Vorschlag verworfen – es gilt, was gelesen bzw. eingetragen ist."}
-        if aktion == "vorschlag":
+        if aktion in ("vorschlag", "vorschlag_aendern"):
+            # ab 1.8.0: „Übernehmen“ (ohne Formular) speichert die Werte, wie sie im Eintrag stehen; „Ändern“ schickt
+            # die Felder des Formulars
+            if aktion == "vorschlag" and not werte:
+                werte = _angezeigte_werte(erg, eid)
             return _vorschlag_uebernehmen(sp, pid, werte or {}, zeit)
         if aktion == "ignorieren":
             korrektur_setzen(sp, {"paperless_id": pid, "art": "ignorieren"}, zeit)
@@ -1525,22 +1534,102 @@ def vorschlag_felder(d: dict[str, Any], st: dict[str, Any], heute: date) -> list
     return aus
 
 
+def _vorschlag_tabelle(d: dict[str, Any], st: dict[str, Any], felder: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Alles, was Claude gelesen hat (ab 1.8.0) – als Tabelle direkt im Eintrag (Feld `tabelle`, ab peBs Assistent
+    1.55.0), zum Vergleichen mit dem Dokument. Was „Übernehmen“ speichert (= die Felder), steht normal; was gleich
+    gelesen war, von Hand eingetragen ist oder laut Claude nicht auf dem Dokument steht, blass (bleibt, wie es ist)."""
+    w = d.get("werte") or {}
+    pw = st.get("werte") or {}
+    unsicher = set(st.get("unsicher") or [])
+    hand = set(d.get("hand") or [])
+    neu = {f["key"]: f for f in felder}
+    lstb = d.get("doc_art") == "lstb"
+    zeilen: list[dict[str, Any]] = []
+
+    def zeile(key: str, name: str, wert: Any, hinweis: str, blass: bool, einheit: str = "") -> None:
+        z: dict[str, Any] = {"name": name, "wert": wert, "hinweis": hinweis}
+        if einheit:
+            z["einheit"] = einheit
+        if blass:
+            z["blass"] = True
+        elif key in unsicher:  # nur, wo „Übernehmen“ etwas ändert
+            z["unsicher"] = True
+        zeilen.append(z)
+
+    # Abrechnungsmonat bzw. Jahr der Bescheinigung
+    if lstb:
+        if "jahr" in pw:
+            j = pw.get("jahr")
+            if "jahr" in neu:
+                zeile("jahr", "Jahr", str(j), neu["jahr"]["hinweis"], False)
+            elif j is None:
+                zeile("jahr", "Jahr", None, "steht laut Claude nicht drauf – bleibt", True)
+            elif j == d.get("jahr"):
+                zeile("jahr", "Jahr", str(j), "wie bisher", True)
+            elif d.get("jahr_quelle") == "hand":
+                zeile("jahr", "Jahr", str(j), f"von Hand eingetragen: {d.get('jahr')} – bleibt", True)
+            else:
+                zeile("jahr", "Jahr", str(j), "kann nicht stimmen (liegt in der Zukunft) – bleibt", True)
+    elif "monat" in pw:
+        m = monat_ok(pw.get("monat"))
+        if "monat" in neu:
+            zeile("monat", "Abrechnungsmonat", monat_name(m), neu["monat"]["hinweis"], False)
+        elif not m:
+            zeile("monat", "Abrechnungsmonat", None, "laut Claude nicht zu erkennen – bleibt", True)
+        elif m != d.get("monat") and d.get("monat_quelle") == "hand":
+            zeile("monat", "Abrechnungsmonat", monat_name(m),
+                  f"von Hand eingetragen: {monat_name(d['monat'])} – bleibt" if monat_ok(d.get("monat")) else
+                  "von Hand eingetragen – bleibt", True)
+        else:
+            zeile("monat", "Abrechnungsmonat", monat_name(m), "wie bisher", True)
+    # Beträge in der Reihenfolge der Abrechnung bzw. der Zeilen der Bescheinigung
+    for f in (LSTB_FELDER if lstb else FELDER):
+        if f not in pw:
+            continue
+        name = LSTB_NAMEN[f] if lstb else FELD_NAMEN[f]
+        v, alt = pw.get(f), w.get(f)
+        bisher = isinstance(alt, (int, float)) and not isinstance(alt, bool)
+        if f in neu:
+            zeile(f, name, v, neu[f]["hinweis"], False, "€")
+        elif v is None:
+            zeile(f, name, None, "steht laut Claude nicht drauf" + (f" – bisher gelesen: {_euro(alt)}, bleibt" if bisher
+                                                                     else ""), True)
+        elif f in hand:
+            zeile(f, name, v, "wie eingetragen" if bisher and abs(alt - v) < 0.005 else
+                  f"von Hand eingetragen: {_euro(alt)} – bleibt" if bisher else "von Hand geleert – bleibt", True, "€")
+        else:
+            zeile(f, name, v, "wie bisher gelesen", True, "€")
+    return zeilen
+
+
 def _vorschlag_eintrag(d: dict[str, Any], st: dict[str, Any], felder: list[dict[str, Any]],
                        namen: dict[str, str]) -> dict[str, Any]:
-    unsicher = [x["name"] for x in felder if x["key"] in set(st.get("unsicher") or [])]
-    teile = ["Claude hat den Scan gelesen. Hier steht nur, was fehlte oder anders gelesen war – mit dem Dokument "
-             "vergleichen, bei Bedarf ändern und übernehmen."]
-    if unsicher:
-        teile.append(f"Unsicher: {', '.join(unsicher)}.")
+    unsicher = any(x["key"] in set(st.get("unsicher") or []) for x in felder)
+    teile = ["Claude hat den Scan gelesen – unten steht alles, was Claude gelesen hat. Bitte mit dem Dokument "
+             "vergleichen: „Übernehmen“ speichert die fett gedruckten Werte (fehlten bisher oder waren anders gelesen), "
+             f"grau Gedrucktes bleibt, wie es ist{'; orange: Claude war unsicher' if unsicher else ''}. Stimmt ein "
+             "Wert nicht: „Ändern“."]
     if st.get("antwort"):
         teile.append(f"Claude: {st['antwort']}")
     return {"id": f"d:{d['id']}:vorschlag", "datum": str(d.get("datum") or "")[:10] or None,
             "titel": f"Von Claude gelesen: {_was(d)}", "unter": namen.get(d.get("ag"), "") or txt(d.get("titel"), 80),
-            "paperless_id": d["id"], "hinweis": " ".join(teile), "felder": felder,
-            "aktionen": [{"key": "vorschlag", "name": "Übernehmen", "icon": "mdi:check-all", "formular": True,
-                          "haupt": True},
+            "paperless_id": d["id"], "hinweis": "\n".join(teile), "felder": felder,
+            # ab 1.8.0: die Werte gleich im Eintrag (peBs Assistent ab 1.55.0)
+            "tabelle": _vorschlag_tabelle(d, st, felder), "tabelle_titel": "Von Claude gelesen",
+            "aktionen": [{"key": "vorschlag", "name": "Übernehmen", "icon": "mdi:check-all", "haupt": True},
+                         {"key": "vorschlag_aendern", "name": "Ändern", "icon": "mdi:pencil-outline",
+                          "formular": True},
                          {"key": "neu_lesen", "name": "Neu lesen lassen", "icon": "mdi:text-recognition"},
                          {"key": "vorschlag_weg", "name": "Verwerfen", "icon": "mdi:close"}]}
+
+
+def _angezeigte_werte(erg: dict[str, Any], eid: str) -> dict[str, Any]:
+    """„Übernehmen“ ohne Formular (ab 1.8.0): die Werte des Vorschlags, wie sie im Eintrag stehen."""
+    for g in erg.get("entscheidungen") or []:
+        for e in g.get("eintraege") or []:
+            if e.get("id") == eid:
+                return {f["key"]: f.get("wert") for f in e.get("felder") or [] if f.get("wert") not in (None, "")}
+    return {}
 
 
 def lesen_uebersicht(lesen_sp: dict[str, Any], vorschlaege: int) -> dict[str, int]:

@@ -90,11 +90,14 @@ Kirchensteuer, die vier Sozialversicherungen (Arbeitnehmeranteile), Netto und Au
 und 25–27 der Lohnsteuerbescheinigung.
 
 - Jedes Dokument geht nur einmal an Claude (höchstens 12 je Lauf, die neuesten zuerst); von Hand Eingetragenes nicht.
-- Die Werte kommen als **Vorschlag** unter „Zu entscheiden“ › „Gehaltsabrechnungen prüfen“ › „Von Claude gelesen“:
-  das Dokument steht darüber, die Felder sind vorausgefüllt – nur die, die fehlten oder anders gelesen waren, mit dem
-  bisher Gelesenen darunter; was Claude unsicher war, ist markiert. **Übernehmen** speichert sie wie „Korrigieren“
-  (zurück mit „Wie gelesen“), **Verwerfen** lässt alles, wie es ist, **Neu lesen lassen** schickt das Dokument noch
-  einmal an Claude. Bis dahin zählt nur das Gelesene.
+- Die Werte kommen als **Vorschlag** unter „Zu entscheiden“ › „Gehaltsabrechnungen prüfen“ › „Von Claude gelesen“.
+  Ab 1.8.0 (mit peBs Assistent ab 1.55.0) steht im Eintrag als kleine Tabelle alles, was Claude gelesen hat, rechts
+  daneben, was bisher galt: **fett**, was fehlte oder anders gelesen war (das wird übernommen), grau, was bleibt
+  (gleich gelesen, von Hand eingetragen, steht laut Claude nicht drauf), orange mit ⚠, wo Claude unsicher war.
+  „Dokument anzeigen“ zeigt den Scan darunter zum Vergleichen. **Übernehmen** speichert die fetten Werte direkt wie
+  „Korrigieren“ (zurück mit „Wie gelesen“), **Ändern** öffnet sie als Felder (Dokument darüber) zum Korrigieren und
+  Speichern, **Verwerfen** lässt alles, wie es ist, **Neu lesen lassen** schickt das Dokument noch einmal an Claude.
+  Bis dahin zählt nur das Gelesene.
 - „Beträge nicht lesbar“ sagt, ob Claude gerade liest; dort gibt es auch „Claude lesen lassen“ (z. B. wenn die
   Einstellung aus ist).
 - Einstellung `claude_lesen` (Zahnrad, Standard an). Die Karte zeigt oben, wie viele Scans Claude liest und wie viele
@@ -126,8 +129,9 @@ peBs Kontoauszüge (Kontoabgleich).
   Anzahlen; ihr „Aufbau“ zeigt Bezeichnungen mit unkenntlichen Ziffern und Namen.
 - Claude liest Scans (ab 1.4.0, abschaltbar): Die Claude-Aufgabe des peBs Assistenten sieht das Dokument als Bild –
   so, wie sie dort jedes hochgeladene Dokument liest – und gibt nur die Beträge, den Monat bzw. das Jahr zurück, nie
-  Nummern oder Namen. Die Werte holt diese Integration beim Assistenten ab (nur Administratoren), die Karte des
-  Assistenten zeigt sie nicht; im Speicher stehen sie bis zur Entscheidung als Vorschlag.
+  Nummern oder Namen. Die Werte holt diese Integration beim Assistenten ab (nur Administratoren); die Karte des
+  Assistenten zeigt sie nur als Vorschlag unter „Zu entscheiden“ (wie alle Einträge dieser Integration – mit „Nur
+  Administratoren“ nur für Administratoren). Im Speicher stehen sie bis zur Entscheidung als Vorschlag.
 
 ## Dienste
 

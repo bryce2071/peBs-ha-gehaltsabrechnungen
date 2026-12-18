@@ -82,16 +82,30 @@ def test_stand_und_vorschlag_unter_zu_entscheiden():
     assert "lohnsteuer" not in felder and "soli" not in felder and "monat" not in felder
     assert felder["brutto"]["wert"] == 4000.0 and felder["brutto"]["hinweis"] == "bisher nicht gelesen"
     assert felder["pv"]["hinweis"] == "bisher nicht gelesen · Claude ist unsicher – bitte genau prüfen"
-    assert "Unsicher: Pflegeversicherung." in v["hinweis"] and "Claude: Alles gut lesbar" in v["hinweis"]
-    assert [a["key"] for a in v["aktionen"]] == ["vorschlag", "neu_lesen", "vorschlag_weg"]
+    assert "orange: Claude war unsicher" in v["hinweis"] and "\nClaude: Alles gut lesbar" in v["hinweis"]
+    # ab 1.8.0: „Übernehmen“ ohne Formular (Hauptknopf), „Ändern“ öffnet die Felder
+    assert [a["key"] for a in v["aktionen"]] == ["vorschlag", "vorschlag_aendern", "neu_lesen", "vorschlag_weg"]
+    assert v["aktionen"][0].get("haupt") and not v["aktionen"][0].get("formular") and v["aktionen"][1]["formular"]
+    # ab 1.8.0: alles, was Claude gelesen hat, als Tabelle im Eintrag – fett (normal) wird übernommen, blass bleibt
+    tab = {z["name"]: z for z in v["tabelle"]}
+    assert v["tabelle_titel"] == "Von Claude gelesen" and len(v["tabelle"]) == 12  # Monat + 11 Beträge
+    assert tab["Abrechnungsmonat"] == {"name": "Abrechnungsmonat", "wert": "Februar 2026", "hinweis": "wie bisher",
+                                       "blass": True}
+    assert tab["Gesamt-Brutto"] == {"name": "Gesamt-Brutto", "wert": 4000.0, "hinweis": "bisher nicht gelesen",
+                                    "einheit": "€"}
+    assert tab["Lohnsteuer"]["blass"] and tab["Lohnsteuer"]["hinweis"] == "wie bisher gelesen"
+    assert tab["Solidaritätszuschlag"] == {"name": "Solidaritätszuschlag", "wert": None, "blass": True,
+                                           "hinweis": "steht laut Claude nicht drauf"}
+    assert tab["Pflegeversicherung"]["unsicher"] and not tab["Pflegeversicherung"].get("blass")
+    assert [z["name"] for z in v["tabelle"] if not z.get("blass")] == [f["name"] for f in v["felder"]]
     assert erg["lesen"]["vorschlaege"] == 1 and erg["lesen"]["laeuft"] == 1
     # bis zum Übernehmen zählt nur das Gelesene
     assert next(z for z in erg["zeilen"] if z["monat"] == "2026-02")["werte"].get("brutto") is None
 
-    # Übernehmen – auch mit einem geänderten Wert
+    # Ändern (Formular) – mit einem geänderten Wert
     werte = {k: f["wert"] for k, f in felder.items()}
     werte["netto"] = "2.683,00"
-    r = logik.entscheiden(sp, erg, "pruefen", "d:102:vorschlag", "vorschlag", werte, "2026-12-17T12:00:00")
+    r = logik.entscheiden(sp, erg, "pruefen", "d:102:vorschlag", "vorschlag_aendern", werte, "2026-12-17T12:00:00")
     assert r["ok"] and r["text"].startswith("Übernommen – 8 Werte"), r
     assert sp["korrekturen"]["102"]["werte"]["netto"] == 2683.0
     erg = logik.auswerten(docs, sp, None, HEUTE)
@@ -99,6 +113,67 @@ def test_stand_und_vorschlag_unter_zu_entscheiden():
     z = next(z for z in erg["zeilen"] if z["monat"] == "2026-02")
     assert z["werte"]["brutto"] == 4000.0 and z["werte"]["netto"] == 2683.0
     assert not logik.entscheiden(sp, erg, "pruefen", "d:102:vorschlag", "vorschlag", werte, "z")["ok"]
+
+
+def test_uebernehmen_ohne_formular_nimmt_die_angezeigten_werte():
+    """ab 1.8.0: „Übernehmen“ schickt keine Werte – gespeichert wird, was im Eintrag steht."""
+    sp = logik.speicher_sauber({})
+    docs = _docs()
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    scan = next(a for a in erg["lesen_anfragen"] if a["pid"] == 102)
+    logik.lesen_angefragt(sp, scan, {"ok": True, "auftrag": "q102"}, "z")
+    logik.lesen_stand_uebernehmen(sp, [{"schluessel": "d102", "auftrag": "q102", "status": "beantwortet",
+                                        "werte": {"monat": "2026-02", "brutto": 3900.0, "lohnsteuer": 480.0,
+                                                  "kirchensteuer": 0.0, "netto": 2650.5, "auszahlung": 2600.0}}])
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    v = _eintrag(erg, "d:102:vorschlag")
+    assert [f["key"] for f in v["felder"]] == ["brutto", "kirchensteuer", "netto", "auszahlung"]
+    r = logik.entscheiden(sp, erg, "pruefen", "d:102:vorschlag", "vorschlag", {}, "2026-12-17T12:00:00")
+    assert r["ok"] and r["text"].startswith("Übernommen – 4 Werte"), r
+    assert sp["korrekturen"]["102"]["werte"] == {"brutto": 3900.0, "kirchensteuer": 0.0, "netto": 2650.5,
+                                                "auszahlung": 2600.0}
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert _eintrag(erg, "d:102:vorschlag") is None
+    z = next(z for z in erg["zeilen"] if z["monat"] == "2026-02")
+    assert z["werte"]["brutto"] == 3900.0 and z["werte"]["lohnsteuer"] == 480.0
+    # „Ändern“ ohne Werte nimmt nichts von selbst
+    sp2 = logik.speicher_sauber({})
+    logik.lesen_angefragt(sp2, scan, {"ok": True, "auftrag": "q102"}, "z")
+    logik.lesen_stand_uebernehmen(sp2, [{"schluessel": "d102", "auftrag": "q102", "status": "beantwortet",
+                                         "werte": {"brutto": 3900.0}}])
+    erg2 = logik.auswerten(docs, sp2, None, HEUTE)
+    assert not logik.entscheiden(sp2, erg2, "pruefen", "d:102:vorschlag", "vorschlag_aendern", {}, "z")["ok"]
+
+
+def test_tabelle_von_hand_und_bescheinigung():
+    """Tabelle: von Hand Eingetragenes bleibt (blass), auch wenn Claude etwas anderes liest; Jahr der Bescheinigung."""
+    sp = logik.speicher_sauber({})
+    scan = abrechnung(401, "2026-06")
+    scan["werte"] = {"brutto": 4000.0}
+    lstb = bescheinigung(402, 2025, {"brutto": 48000.0})
+    docs = [scan, lstb]
+    logik.korrektur_setzen(sp, {"paperless_id": "401", "werte": {"netto": "2.700,00"}, "monat": "2026-05"}, "z")
+    sp["lesen"]["401"] = {"status": "neu", "zeit": "z"}  # mit Handwerten nur über den Knopf „Claude lesen lassen“
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert {a["pid"] for a in erg["lesen_anfragen"]} == {401, 402}
+    for a in erg["lesen_anfragen"]:
+        logik.lesen_angefragt(sp, a, {"ok": True, "auftrag": f"q{a['pid']}"}, "z")
+    logik.lesen_stand_uebernehmen(sp, [
+        {"schluessel": "d401", "auftrag": "q401", "status": "beantwortet", "unsicher": ["netto", "brutto"],
+         "werte": {"monat": "2026-06", "brutto": 4000.0, "netto": 2710.0, "auszahlung": 2710.0}},
+        {"schluessel": "d402", "auftrag": "q402", "status": "beantwortet",
+         "werte": {"jahr": 2025, "brutto": 48000.0, "lohnsteuer": 5000.0, "soli": None}}])
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    tab = {z["name"]: z for z in _eintrag(erg, "d:401:vorschlag")["tabelle"]}
+    assert tab["Abrechnungsmonat"]["hinweis"] == "von Hand eingetragen: Mai 2026 – bleibt"
+    assert tab["Netto"] == {"name": "Netto", "wert": 2710.0, "einheit": "€", "blass": True,
+                            "hinweis": "von Hand eingetragen: 2.700,00 € – bleibt"}  # unsicher nur an Übernommenem
+    assert tab["Gesamt-Brutto"]["blass"] and "unsicher" not in tab["Gesamt-Brutto"]
+    assert not tab["Auszahlung"].get("blass") and tab["Auszahlung"]["hinweis"] == "bisher nicht gelesen"
+    tab = {z["name"]: z for z in _eintrag(erg, "d:402:vorschlag")["tabelle"]}
+    assert tab["Jahr"] == {"name": "Jahr", "wert": "2025", "hinweis": "wie bisher", "blass": True}
+    assert tab["4. Lohnsteuer"]["wert"] == 5000.0 and not tab["4. Lohnsteuer"].get("blass")
+    assert tab["5. Solidaritätszuschlag"]["wert"] is None and tab["5. Solidaritätszuschlag"]["blass"]
 
 
 def test_monat_jahr_verwerfen_und_neu_lesen():
