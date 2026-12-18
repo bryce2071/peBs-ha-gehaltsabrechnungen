@@ -1053,9 +1053,12 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                  "Paperless in den Papierkorb (dort wiederherstellbar) und verschwindet im peBs Assistenten samt der "
                  "Datei, die er in Synology Drive abgelegt hat. Fehlt der Monat danach, steht er unter „Fehlende "
                  "Gehaltsabrechnungen“ – dort lässt sich eine lesbare Fassung hochladen.\n"
-                 "Ein PDF mit Passwort können weder Paperless noch Claude lesen: Beträge selbst eintragen (im neuen "
-                 "Fenster fragt der Browser meist nach dem Passwort), eine Fassung ohne Passwort hochladen und diese "
-                 "löschen – oder ignorieren.",
+                 "Ein PDF mit Passwort können weder Paperless noch Claude lesen. Ist das Passwort im peBs Assistenten "
+                 "hinterlegt (Einstellungen → „PDFs mit Passwort“, ab Assistent 1.57.0), entsperrt er neue "
+                 "Abrechnungen beim Hochladen selbst; bei einer schon abgelegten steht unter „Dokument anzeigen“ "
+                 "„Entsperren und neu einlesen“ – die Fassung ohne Passwort ersetzt die alte, danach werden die "
+                 "Beträge gelesen. Sonst: Beträge selbst eintragen (im neuen Fenster fragt der Browser meist nach dem "
+                 "Passwort) oder ignorieren.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,

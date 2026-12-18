@@ -77,8 +77,10 @@ Die Integration bietet `assistent_offen` und `assistent_entscheiden` an – der 
   gedrückt hat (nur Administratoren). Das Dokument kommt in Paperless in den Papierkorb (dort wiederherstellbar) und
   verschwindet im Assistenten samt der Datei, die er in Synology Drive abgelegt hat; hier ist es sofort vergessen.
   Fehlt der Monat danach, steht er unter „Fehlende Gehaltsabrechnungen“. Ein PDF mit Passwort können weder Paperless
-  noch Claude lesen (Hinweis „Scan ohne Texterkennung oder PDF mit Passwort?“) – Beträge selbst eintragen, eine Fassung
-  ohne Passwort hochladen und diese löschen oder ignorieren.
+  noch Claude lesen (Hinweis „Scan ohne Texterkennung oder PDF mit Passwort?“). Ab peBs Assistent 1.57.0: Passwort
+  dort unter Einstellungen → „PDFs mit Passwort“ hinterlegen – neue Abrechnungen entsperrt er beim Hochladen selbst,
+  schon abgelegte mit „Entsperren und neu einlesen“ unter „Dokument anzeigen“ (die alte kommt in den Papierkorb von
+  Paperless). Sonst Beträge selbst eintragen oder ignorieren.
 
 ## Claude liest Scans (ab 1.4.0)
 

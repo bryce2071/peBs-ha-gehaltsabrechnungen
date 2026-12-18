@@ -78,6 +78,11 @@
   für jede Anfrage `aktion: neu` (schluessel, titel, paperless_id, felder, hinweis, kontext, wann sofort, pfad). Das
   Ereignis `pebs_assistent_werte_gelesen` (herkunft) löst nach `LESEN_NACHLAUF_S` das Abholen aus. Ändern sich Dienst,
   Felder oder Antwort im Assistenten (`werte_lesen.py`), hier mitziehen.
+- **peBs Assistent – PDFs mit Passwort** (ab Assistent 1.57.0): Die Hinweise („Beträge nicht lesbar“ in `logik.py`,
+  `d.leer` und „Wichtig zu wissen“ in der Karte, README) nennen den Weg dort: Passwort unter Einstellungen → „PDFs mit
+  Passwort“, neue Abrechnungen werden beim Hochladen entsperrt, abgelegte mit „Entsperren und neu einlesen“ in der
+  Vorschau (Dienst `pebs_assistent.entsperren`; die alte Fassung kommt danach überall weg wie mit
+  `ueberall_loeschen`). Ändert sich der Weg im Assistenten, die Texte hier mitziehen.
 - **Paperless-ngx-Integration:** Zugang aus `entry.data` (`url`, `api_key`, `verify_ssl`) wie in peBs Krankenkassenleistungen.
 - Karte: die Bausteine „Rückmeldung beim Speichern“, „Animierter Aktualisieren-Knopf“, „✕ zum Leeren“, „Markieren und kopieren“ und „Weitergeben“ sind dieselben wie in allen peBs-Karten (übernommen aus peBs Kostenaufstellung 1.1.1, dort aus peBs Kontoauszüge 1.24.0) – Änderungen dort hierher mitziehen.
 
