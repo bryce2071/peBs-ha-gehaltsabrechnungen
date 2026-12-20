@@ -105,3 +105,14 @@
 - Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
   (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
   selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
+
+## peBs-Verbund (ab 1.11.0)
+
+- Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). Bewusst kein `verbund_suchen`
+  und keine eigenen Einträge: Gehaltsdaten gehen nicht an andere Integrationen (die Zentrale ruft ohne Benutzer auf –
+  „Nur Administratoren“ griffe dort nicht). Weitergegeben werden nur Kennungen: `logik._abrechnungen_felder` gibt
+  Einträgen in „Zu entscheiden“ `bezuege` (`buchung:` der zugeordneten und abweichenden Gutschriften – deshalb `id`
+  in `_konto_zeile` → `buchungen`; das Dokument kennt der Assistent über `paperless_id`), `logik._zeile_bezuege` jeder
+  Monatszeile (`paperless:` der Abrechnungen, `buchung:` der Gutschriften). Karte: gemeinsamer Baustein `PebsVerbund`
+  (gleich in allen peBs-Karten, nach „Weitergeben“), Zeile am Ende von `_detailsHtml` (id `z:<ag>:<monat>`). Hilfe
+  „Wichtig zu wissen“. Tests in `tests/test_logik.py` (`test_konto_passt_weicht_ab_und_gutschrift_ohne_abrechnung`).

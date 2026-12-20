@@ -660,6 +660,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
                 "ag": key, "monat": m, "status": status, "zustand": z["zustand"], "werte": _abgeleitet(werte),
                 "konto": konto_info,
                 "dokumente": [_dok_kurz(d) for d in sorted(z["docs"], key=_reihenfolge)],
+                "bezuege": _zeile_bezuege(z["docs"], konto_info),
             })
             if status != "pause":  # ein Jahr nur aus Pause taucht nicht auf
                 jahre_ag.add(m[:4])
@@ -753,7 +754,7 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
             return {"status": "quittiert" if quittiert else "abweichung", "datum": rest[0]["datum"][:10],
                     "betrag": betrag, "erwartet": offen, "diff": r2(betrag - offen),
                     # ab 1.6.0: die Gutschriften selbst – im Assistenten mit Buchungstext unter dem Eintrag
-                    "buchungen": [{k: g.get(k) for k in ("datum", "betrag", "gegenpartei", "zweck", "konto")
+                    "buchungen": [{k: g.get(k) for k in ("id", "datum", "betrag", "gegenpartei", "zweck", "konto")
                                    if g.get(k) not in (None, "")} for g in rest][:5]}
         if passend:
             return {"status": "teil", "datum": passend[0]["datum"], "betrag": r2(sum(p["betrag"] for p in passend)),
@@ -762,6 +763,15 @@ def _konto_zeile(gezaehlt: list[dict[str, Any]], rest: list[dict[str, Any]], qui
     if rest:
         return {"status": "gutschrift", "datum": rest[0]["datum"][:10], "betrag": r2(sum(abs(g["betrag"]) for g in rest))}
     return None
+
+
+def _zeile_bezuege(docs: list[dict[str, Any]], konto_info: dict[str, Any] | None) -> list[str]:
+    """Ab 1.11.0 (peBs-Verbund): Abrechnungen (``paperless:``) und Gutschriften (``buchung:``) eines Monats – für
+    „Dazu in anderen Integrationen“ unter dem aufgeklappten Monat."""
+    bez = [f"paperless:{d['id']}" for d in docs if d.get("id") and d.get("art") != "ignorieren"]
+    bez += [f"buchung:{d['konto']['id']}" for d in docs if isinstance(d.get("konto"), dict) and d["konto"].get("id")]
+    bez += [f"buchung:{b['id']}" for b in (konto_info or {}).get("buchungen") or [] if b.get("id")]
+    return list(dict.fromkeys(bez))[:12]
 
 
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:
@@ -865,6 +875,12 @@ def _abrechnungen_felder(dokumente: list[dict[str, Any]], gutschriften: list[dic
         zeilen.append({"id": f"gut:{g.get('datum')}:{g.get('betrag')}", "datum": str(g.get("datum") or "")[:10],
                        "titel": "Gutschrift auf dem Konto", "betrag": g.get("betrag"), "text": g.get("zweck") or "",
                        "angaben": [["Von", g.get("gegenpartei") or ""], ["Konto", g.get("konto") or ""]]})
+    # ab 1.11.0 (peBs-Verbund): Bezüge für „Dazu in anderen Integrationen“ im peBs Assistenten (ab 1.73.0) – die
+    # Gutschriften auf dem Konto (zugeordnete und abweichende); das Dokument kennt der Assistent über paperless_id
+    bez = [f"buchung:{x['id']}" for x in [(d.get("konto") or {}) for d in docs] + list(gutschriften or [])
+           if isinstance(x, dict) and x.get("id")]
+    if bez:
+        aus["bezuege"] = list(dict.fromkeys(bez))[:12]
     if zeilen:
         aus["details"] = zeilen
         aus["details_titel"] = " und ".join(x for x in (

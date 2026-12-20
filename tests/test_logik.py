@@ -125,6 +125,10 @@ def test_konto_passt_weicht_ab_und_gutschrift_ohne_abrechnung():
     gut = [z for z in e["details"] if z["titel"] == "Gutschrift auf dem Konto"]
     assert len(gut) == 1 and gut[0]["betrag"] == 2950.0 and gut[0]["text"] == "LOHN/GEHALT"
     assert ["Von", "MUSTERFIRMA GMBH"] in gut[0]["angaben"]
+    # ab 1.11.0 (peBs-Verbund): die Gutschrift als Bezug für „Dazu in anderen Integrationen“ im Assistenten
+    assert e["bezuege"] == ["buchung:g7"]
+    assert zeile(erg, "2026-07")["bezuege"] == ["paperless:7", "buchung:g7"]  # Abrechnung und Gutschrift des Monats
+    assert zeile(erg, "2026-01")["bezuege"] == ["paperless:1", "buchung:g1"]
     assert logik.entscheiden(sp, erg, "pruefen", e["id"], "passt", {}, "z")["ok"]
     erg2 = logik.auswerten(docs, sp, konto, HEUTE)
     assert zeile(erg2, "2026-07")["konto"]["status"] == "quittiert" and eintrag(erg2, "pruefen", e["id"]) is None
