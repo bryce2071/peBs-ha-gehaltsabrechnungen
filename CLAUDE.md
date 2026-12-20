@@ -58,6 +58,12 @@
     ohne Formular – ohne `werte` nimmt `entscheiden` die Felder des Eintrags aus `erg` (`_angezeigte_werte`) –,
     „Ändern“ (`vorschlag_aendern`, Formular) schickt `werte`. Ändert der Assistent `tabelle` oder die Regel „Hauptknopf
     ohne Formular verschwindet bei offenem Formular“, hier mitziehen.
+  - Ab 1.11.1 – „weicht ab“ wartet auf Claude: `_konto_mit_vorschlag` (in `_offene`) – weicht die Gutschrift eines
+    Monats ab und ändert ein offener Vorschlag bei einer gezählten Abrechnung ohne passende Gutschrift den Betrag aus
+    `_betrag_fuer_konto` (Auszahlung, sonst Netto), entfällt `k:<ag>:<monat>`; der Vorschlag bekommt die Zeile
+    „Konto:“ (`_konto_vorschlag_text`: passt auf den Cent / weicht auch so ab) und `bezuege` mit den Gutschriften.
+    Anlass: Auszahlung falsch aus dem Text gelesen, Netto gar nicht – `_plausibel` konnte nichts prüfen, und der
+    Nutzer sah zwei gleiche Beträge (Konto) und „weicht ab“. Test: `test_gutschrift_weicht_ab_wartet_auf_claudes_vorschlag`.
   - Ab 1.7.0 – „Beträge nicht lesbar“: Korrektur `ohne_werte` (Aktion `ohne_werte` „Ignorieren (ohne Beträge)“,
     zurück mit `wieder_fragen`; der Monat zählt, `braucht_lesen` nein, der Eintrag steht unter `verworfen`) und
     Aktion `loeschen` „Dokument überall löschen“ mit `frage` (`_loeschen_knopf`, nur mit `einstellungen.loeschen_da` –

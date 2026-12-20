@@ -727,7 +727,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         "bank_zugeordnet": sum(1 for d in abrechnungen if d.get("bank_partei")),
         "dokumente": len(abrechnungen), "bescheinigungen": len(bescheinigungen),
         "lesen_anfragen": lesen_anfragen(wirksam, lesen_sp, einst),
-        "lesen": lesen_uebersicht(lesen_sp, offen["vorschlaege"]),
+        "lesen": lesen_uebersicht(lesen_sp, offen["vorschlaege"], offen["konto_wartet"]),
     }
 
 
@@ -903,6 +903,48 @@ def _loeschen_knopf(d: dict[str, Any], monat: bool = True) -> list[dict[str, Any
                       f"abgelegt hat.{folge}"}]
 
 
+def _konto_mit_vorschlag(z: dict[str, Any], k: dict[str, Any], wirk: dict[str, dict[str, Any]],
+                         lesen: dict[str, Any], heute: date) -> dict[str, Any] | None:
+    """Ab 1.11.1: Die Gutschrift eines Monats weicht ab, und ein offener Vorschlag von Claude („Von Claude gelesen“)
+    ändert bei einer Abrechnung ohne passende Gutschrift den Betrag, der mit dem Konto verglichen wird (Auszahlung,
+    sonst Netto)? Dann war meist nur falsch gelesen: „Gutschrift weicht ab“ wartet, bis der Vorschlag entschieden ist,
+    und der Vorschlag sagt, ob Claudes Wert zur Gutschrift passt. Zurück: der Abgleich mit Claudes Werten oder None."""
+    for dk in z.get("dokumente") or []:
+        d = wirk.get(str(dk.get("id")))
+        if not d or not d.get("zaehlt") or d.get("konto"):
+            continue
+        stand = lesen.get(str(d["id"])) or {}
+        if not _vorschlag_offen(stand):
+            continue
+        w = d.get("werte") or {}
+        neu_w = {**w, **{f["key"]: f["wert"] for f in vorschlag_felder(d, stand, heute)
+                         if f["key"] in FELDER and isinstance(f.get("wert"), (int, float))}}
+        alt, neu = _betrag_fuer_konto(w), _betrag_fuer_konto(neu_w)
+        if neu is None or (alt is not None and abs(neu - alt) < 0.005):
+            continue
+        erwartet = r2(float(k.get("erwartet") or 0) - (alt or 0) + neu)
+        return {"pid": str(d["id"]), "monat": z["monat"], "datum": k["datum"], "betrag": k["betrag"],
+                "bisher": alt, "bisher_feld": "auszahlung" if isinstance(w.get("auszahlung"), (int, float)) else "netto",
+                "feld": "auszahlung" if isinstance(neu_w.get("auszahlung"), (int, float)) else "netto",
+                "erwartet": erwartet, "diff": r2(k["betrag"] - erwartet), "passt": abs(k["betrag"] - erwartet) <= 0.01,
+                "bezuege": [f"buchung:{b['id']}" for b in k.get("buchungen") or [] if b.get("id")]}
+    return None
+
+
+def _konto_vorschlag_text(kv: dict[str, Any]) -> str:
+    """Ab 1.11.1: Zeile „Konto:“ unter „Von Claude gelesen“ – passt Claudes Wert zur Gutschrift, die bisher abwich?"""
+    m = monat_name(kv["monat"])
+    gut = f"Die Gutschrift vom {_datum_de(kv['datum'])} über {_euro(kv['betrag'])}"
+    if kv["passt"]:
+        bisher = (f"{_euro(kv['bisher'])} als {FELD_NAMEN[kv['bisher_feld']]} gelesen war" if kv.get("bisher") is not None
+                  else "kein Betrag gelesen war")
+        return (f"Konto: {gut} passt genau zu Claudes {FELD_NAMEN[kv['feld']]}. „Gutschrift {m} weicht ab“ kam nur "
+                f"daher, dass bisher {bisher} – mit „Übernehmen“ ist das erledigt.")
+    return (f"Konto: {gut} weicht auch von Claudes Werten ab (laut Claude {_euro(kv['erwartet'])}, "
+            f"{'+' if kv['diff'] > 0 else ''}{_euro(kv['diff'])}). Nach „Übernehmen“ oder „Verwerfen“ steht "
+            f"„Gutschrift {m} weicht ab“ wieder zur Entscheidung.")
+
+
 def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], summen: dict[str, Any],
             ohne_monat: list[dict[str, Any]], wirksam: list[dict[str, Any]], heute: date,
             lesen: dict[str, Any] | None = None, einst: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -916,6 +958,9 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
     verworfen_f: list[dict[str, Any]] = []
     verworfen_p: list[dict[str, Any]] = []
     hinweise: list[dict[str, Any]] = []
+    wirk = {str(d.get("id")): d for d in wirksam}
+    konto_vorschlag: dict[str, dict[str, Any]] = {}  # ab 1.11.1: Paperless-Kennung → Abgleich mit Claudes Werten
+    konto_wartet = {"passt": 0, "weicht": 0}  # ab 1.11.1: Anzahlen für Karte und Diagnose
     for z in sorted(zeilen, key=lambda z: z["monat"], reverse=True):
         if z["ag"] in aus:
             continue
@@ -952,7 +997,11 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                                          {"key": "sonder", "name": "Beide zählen (Sonderzahlung)",
                                           "icon": "mdi:file-plus-outline"}]})
         k = z.get("konto") or {}
-        if k.get("status") == "abweichung":
+        # ab 1.11.1: Ändert ein offener Vorschlag von Claude den verglichenen Betrag, wartet „weicht ab“ auf ihn
+        kv = _konto_mit_vorschlag(z, k, wirk, lesen, heute) if k.get("status") == "abweichung" else None
+        if kv:
+            konto_vorschlag[kv["pid"]] = kv
+        elif k.get("status") == "abweichung":
             pruefen.append({"id": f"k:{z['ag']}:{m}", "datum": k["datum"], "titel": f"Gutschrift {monat_name(m)} weicht ab",
                             "unter": name, "betrag": k["betrag"],
                             **_abrechnungen_felder(z["dokumente"], k.get("buchungen") or []),
@@ -1092,7 +1141,13 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
         if not felder:
             continue
         vorschlaege += 1
-        pruefen.append(_vorschlag_eintrag(d, stand, felder, namen))
+        eintrag = _vorschlag_eintrag(d, stand, felder, namen)
+        if kv := konto_vorschlag.get(str(d["id"])):  # ab 1.11.1: passt Claudes Wert zur abweichenden Gutschrift?
+            eintrag["hinweis"] += "\n" + _konto_vorschlag_text(kv)
+            if kv["bezuege"]:
+                eintrag["bezuege"] = kv["bezuege"]
+            konto_wartet["passt" if kv["passt"] else "weicht"] += 1
+        pruefen.append(eintrag)
     for d in wirksam:
         if d.get("doc_art") == "lstb" and not d.get("jahr") and d.get("art") != "ignorieren":
             pruefen.append({"id": f"d:{d['id']}:jahr", "titel": f"Jahr fehlt: {d.get('titel') or 'Bescheinigung'}",
@@ -1118,7 +1173,10 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                  "bleibt (gleich gelesen, von Hand eingetragen oder steht nicht drauf), orange mit ⚠, wo Claude "
                  "unsicher war. Mit „Dokument anzeigen“ vergleichen. „Übernehmen“ speichert die fetten Werte (zurück "
                  "in der Karte mit „Wie gelesen“), „Ändern“ öffnet sie als Felder zum Korrigieren und Speichern, "
-                 "„Neu lesen lassen“ schickt den Scan noch einmal an Claude, „Verwerfen“ lässt alles, wie es ist.\n"
+                 "„Neu lesen lassen“ schickt den Scan noch einmal an Claude, „Verwerfen“ lässt alles, wie es ist. "
+                 "Weicht die Gutschrift des Monats ab und ändert der Vorschlag den verglichenen Betrag (Auszahlung, "
+                 "sonst Netto), steht „Gutschrift weicht ab“ erst nach der Entscheidung wieder da – meist war nur "
+                 "falsch gelesen; unter „Konto:“ steht im Vorschlag, ob Claudes Wert zur Gutschrift passt.\n"
                  "„Beträge nicht lesbar“ – „Speichern“: Brutto, Netto und Auszahlung selbst eintragen. „Ignorieren "
                  "(ohne Beträge)“: Der Monat zählt als da, nur fehlen seine Beträge in den Summen; die Frage kommt "
                  "nicht wieder (zurückholen unter „Verworfen“ mit „Wieder fragen“). „Keine Gehaltsabrechnung“: Das "
@@ -1136,7 +1194,7 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,
-            "vorschlaege": vorschlaege}
+            "vorschlaege": vorschlaege, "konto_wartet": konto_wartet}
 
 
 def _datum_de(iso: str) -> str:
@@ -1754,8 +1812,10 @@ def _angezeigte_werte(erg: dict[str, Any], eid: str) -> dict[str, Any]:
     return {}
 
 
-def lesen_uebersicht(lesen_sp: dict[str, Any], vorschlaege: int) -> dict[str, int]:
-    """Für Karte und Diagnose – nur Anzahlen."""
+def lesen_uebersicht(lesen_sp: dict[str, Any], vorschlaege: int, konto: dict[str, int] | None = None
+                     ) -> dict[str, int]:
+    """Für Karte und Diagnose – nur Anzahlen. Ab 1.11.1 dazu, bei wie vielen Vorschlägen „Gutschrift weicht ab“
+    wartet: Claudes Wert passt zur Gutschrift (konto_passt) bzw. weicht auch so ab (konto_weicht)."""
     z = {"angefragt": 0, "laeuft": 0, "beantwortet": 0, "fehler": 0, "uebernommen": 0, "verworfen": 0}
     for st in lesen_sp.values():
         status = st.get("status")
@@ -1770,6 +1830,7 @@ def lesen_uebersicht(lesen_sp: dict[str, Any], vorschlaege: int) -> dict[str, in
             if st.get("entscheidung") in LESEN_ENTSCHEIDUNG:
                 z[st["entscheidung"]] += 1
     z["vorschlaege"] = vorschlaege
+    z["konto_passt"], z["konto_weicht"] = (konto or {}).get("passt", 0), (konto or {}).get("weicht", 0)
     return z
 
 

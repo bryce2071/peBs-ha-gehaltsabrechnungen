@@ -110,6 +110,10 @@ und 25–27 der Lohnsteuerbescheinigung.
   „Korrigieren“ (zurück mit „Wie gelesen“), **Ändern** öffnet sie als Felder (Dokument darüber) zum Korrigieren und
   Speichern, **Verwerfen** lässt alles, wie es ist, **Neu lesen lassen** schickt das Dokument noch einmal an Claude.
   Bis dahin zählt nur das Gelesene.
+- Ab 1.11.1: Weicht die Gutschrift eines Monats ab und ändert der Vorschlag den verglichenen Betrag (Auszahlung,
+  sonst Netto), wartet „Gutschrift weicht ab“, bis der Vorschlag entschieden ist – meist war nur falsch gelesen.
+  Der Vorschlag sagt unter „Konto:“, ob Claudes Wert auf den Cent zur Gutschrift passt (dann erledigt
+  „Übernehmen“ beides); sonst steht „Gutschrift weicht ab“ nach der Entscheidung wieder da.
 - „Beträge nicht lesbar“ sagt, ob Claude gerade liest; dort gibt es auch „Claude lesen lassen“ (z. B. wenn die
   Einstellung aus ist).
 - Einstellung `claude_lesen` (Zahnrad, Standard an). Die Karte zeigt oben, wie viele Scans Claude liest und wie viele

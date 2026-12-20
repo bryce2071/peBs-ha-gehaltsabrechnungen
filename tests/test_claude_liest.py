@@ -3,7 +3,7 @@ Werte kommen als Vorschlag unter „Zu entscheiden“ und zählen erst nach „�
 
 from datetime import date
 
-from conftest import abrechnung, bescheinigung
+from conftest import abrechnung, bescheinigung, gutschrift
 
 from custom_components.pebs_gehaltsabrechnungen import logik
 
@@ -276,3 +276,60 @@ def test_ignorieren_und_ueberall_loeschen():
     assert "102" not in sp["korrekturen"]
     erg = logik.auswerten(docs, sp, None, HEUTE)
     assert _eintrag(erg, "d:102:werte") is not None and _verworfen(erg, "d:102:werte") is None
+
+
+def test_gutschrift_weicht_ab_wartet_auf_claudes_vorschlag():
+    """Ab 1.11.1: Die Texterkennung hat eine falsche Auszahlung gelesen, deshalb „Gutschrift weicht ab“. Ändert Claudes
+    Vorschlag den verglichenen Betrag, wartet der Eintrag auf den Vorschlag – und der sagt, ob Claudes Wert passt."""
+    docs = [abrechnung(m, f"2026-{m:02d}", netto=2700.0) for m in (1, 2, 4)]
+    scan = abrechnung(3, "2026-03")
+    scan["werte"] = {"auszahlung": 270.0}  # falsch gelesen, sonst nichts
+    docs.append(scan)
+    gut = [gutschrift(f"g{m}", f"2026-{m:02d}-28", 2700.0) for m in (1, 2, 4)] + [gutschrift("g3", "2026-03-27", 2650.4)]
+    konto = {"da": True, "je_ag": {"musterfirma": gut}}
+    kid = "k:musterfirma:2026-03"
+    claude = {"monat": "2026-03", "brutto": 4000.0, "steuer_brutto": 4000.0, "lohnsteuer": 480.0, "soli": None,
+              "kirchensteuer": None, "kv": 342.0, "rv": 372.0, "av": 52.0, "pv": 72.0, "netto": 2700.0,
+              "auszahlung": 2650.4}
+
+    def mit_vorschlag(werte):
+        sp = logik.speicher_sauber({})
+        logik.lesen_angefragt(sp, {"pid": 3}, {"ok": True, "auftrag": "q3"}, "z")
+        logik.lesen_stand_uebernehmen(sp, [{"schluessel": "d3", "auftrag": "q3", "status": "beantwortet",
+                                            "werte": werte}])
+        return sp, logik.auswerten(docs, sp, konto, HEUTE)
+
+    erg = logik.auswerten(docs, logik.speicher_sauber({}), konto, HEUTE)
+    assert "weicht ab" in _eintrag(erg, kid)["titel"]  # ohne Vorschlag wie bisher
+
+    # Claudes Auszahlung passt auf den Cent zur Gutschrift: nur der Vorschlag steht da – mit der Zeile „Konto:“
+    sp, erg = mit_vorschlag(claude)
+    assert _eintrag(erg, kid) is None
+    v = _eintrag(erg, "d:3:vorschlag")
+    assert v["hinweis"].endswith("\nKonto: Die Gutschrift vom 27.03.2026 über 2.650,40 € passt genau zu Claudes "
+                                 "Auszahlung. „Gutschrift März 2026 weicht ab“ kam nur daher, dass bisher 270,00 € als "
+                                 "Auszahlung gelesen war – mit „Übernehmen“ ist das erledigt.")
+    assert v["bezuege"] == ["buchung:g3"]
+    assert erg["lesen"]["konto_passt"] == 1 and erg["lesen"]["konto_weicht"] == 0
+    assert logik.diagnose(docs, erg)["claude_liest"]["konto_passt"] == 1  # nur Anzahlen
+    assert next(z for z in erg["zeilen"] if z["monat"] == "2026-03")["konto"]["status"] == "abweichung"  # zählt erst danach
+    assert logik.entscheiden(sp, erg, "pruefen", "d:3:vorschlag", "vorschlag", {}, "z")["ok"]
+    erg = logik.auswerten(docs, sp, konto, HEUTE)
+    assert next(z for z in erg["zeilen"] if z["monat"] == "2026-03")["konto"]["status"] == "ok"
+    assert _eintrag(erg, kid) is None and _eintrag(erg, "d:3:vorschlag") is None
+
+    # Auch mit Claudes Wert weicht die Gutschrift ab: der Vorschlag sagt es, nach „Verwerfen“ kommt der Eintrag wieder
+    sp, erg = mit_vorschlag({**claude, "auszahlung": 2600.0})
+    assert _eintrag(erg, kid) is None
+    assert "\nKonto: Die Gutschrift vom 27.03.2026 über 2.650,40 € weicht auch von Claudes Werten ab (laut Claude " \
+           "2.600,00 €, +50,40 €). Nach „Übernehmen“ oder „Verwerfen“" in _eintrag(erg, "d:3:vorschlag")["hinweis"]
+    assert erg["lesen"]["konto_passt"] == 0 and erg["lesen"]["konto_weicht"] == 1
+    assert logik.entscheiden(sp, erg, "pruefen", "d:3:vorschlag", "vorschlag_weg", {}, "z")["ok"]
+    erg = logik.auswerten(docs, sp, konto, HEUTE)
+    assert "laut Abrechnung 270,00 €" in _eintrag(erg, kid)["hinweis"]
+
+    # Ändert der Vorschlag den verglichenen Betrag nicht (Auszahlung gleich gelesen), bleibt „weicht ab“ stehen
+    _, erg = mit_vorschlag({**claude, "auszahlung": 270.0})
+    assert _eintrag(erg, kid) is not None
+    v = _eintrag(erg, "d:3:vorschlag")
+    assert "Konto:" not in v["hinweis"] and "bezuege" not in v
