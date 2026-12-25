@@ -23,7 +23,7 @@ def _sv(pid: int, text: str, ag: str = "Arbeitgeber", datum: str = "2025-01-21")
     ("Sozialversicherung Meldebescheinigung", "sv"), ("Meldebescheinigung zur Sozialversicherung", "sv"),
     ("SV-Meldebescheinigung 2023 (Jahresmeldung)", "sv"), ("Jahresmeldung Sozialversicherung 2024", "sv"),
     ("Meldebescheinigung", ""), ("Meldebescheinigung Einwohnermeldeamt", ""), ("Jahresmeldung Strom", ""),
-    ("Lohnsteuerbescheinigung", "lstb"), ("Sozialversicherungsausweis", ""),
+    ("Lohnsteuerbescheinigung", "lstb"), ("Lohnsteuerkarte 1999", "lstb"), ("Sozialversicherungsausweis", ""),
 ])
 def test_art(name, art):
     assert lesen.typ_art(name) == art and lesen.titel_art(name) == art

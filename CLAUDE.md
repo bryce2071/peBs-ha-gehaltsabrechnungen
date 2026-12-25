@@ -88,6 +88,8 @@
     `wirksam` heraus (keine Monate, keine Summen, nicht an Claude) → `logik.sv_liste` (Feld `sv`; Arbeitgeber nach dem
     Namen auf der Meldung, gleiche Meldungen zusammengefasst). Korrektur `meldungen: {nr: {grund, von, bis, entgelt}}`
     über den Dienst `korrektur` mit `meldung`. Karte: `_svHtml`. Schlüssel der Gründe in `const.SV_GRUENDE`.
+  - Ab 1.13.0 – alle Lohnsteuerbescheinigungen als Liste: nur Karte (`_lstbListeHtml`, Daten aus `lstb`); das Formular
+    ist dasselbe wie im Jahr, `_form.ort` „liste“ entscheidet, wo es aufgeht.
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
 

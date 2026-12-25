@@ -39,6 +39,9 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Lohnsteuerbescheinigung:** Zeile für Zeile gegen die Summe der Abrechnungen (3 ↔ Steuer-Brutto, 4–7 ↔ Lohnsteuer,
   Soli, Kirchensteuer, 23a/25/26/27 ↔ Arbeitnehmeranteile). Bis 1 € gilt als gleich. Lässt sich ein Scan nicht lesen,
   trägt man die Werte mit „Werte eintragen“ ein.
+- **Lohnsteuerbescheinigungen als Liste** (ab 1.13.0): alle über alle Jahre, mit Bruttoarbeitslohn und Lohnsteuer;
+  aufgeklappt alle gelesenen Zeilen, Vergleich mit den Abrechnungen, Dokument und Korrigieren. „Lohnsteuer“ neben den
+  Jahren springt hin. Auch Dokumente mit „Lohnsteuerkarte“ im Titel werden gefunden.
 - **Meldungen zur Sozialversicherung** (ab 1.12.0): alle Meldebescheinigungen (§ 28a SGB IV / § 25 DEÜV) als Liste über
   alle Jahre, neueste zuerst – Grund der Abgabe (Jahresmeldung, An-/Abmeldung …), Zeitraum, Arbeitgeber, gemeldetes
   Entgelt; aufgeklappt Einzugsstelle, Datum und Dokument. Mehrere Meldungen in einem Dokument bekommen je eine Zeile,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -65,7 +65,8 @@ TYPEN_ABRECHNUNG_GENAU = ("gehalt", "lohn", "gehälter", "gehaelter", "lohn & ge
                           "besoldung", "entgelt", "verdienst")
 # Titelsuche zusätzlich zu den Dokumenttypen (für Dokumente ohne oder mit anderem Typ)
 TITEL_SUCHE = ("Gehaltsabrechnung", "Lohnabrechnung", "Entgeltabrechnung", "Verdienstabrechnung",
-               "Lohnsteuerbescheinigung", "Meldebescheinigung", "Jahresmeldung", "Meldung zur Sozialversicherung")
+               "Lohnsteuerbescheinigung", "Lohnsteuerkarte", "Meldebescheinigung", "Jahresmeldung",
+               "Meldung zur Sozialversicherung")
 
 # Prüfen
 NACHFRIST_TAGE = 20  # so lange nach Monatsende gilt eine fehlende Abrechnung als „kommt noch“

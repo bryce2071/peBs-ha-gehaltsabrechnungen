@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.12.0";
+  const VERSION = "1.13.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2957,11 +2957,12 @@
       teile.push(this._hinweiseHtml());
       const ags = this._arbeitgeber();
       const sv = this._svListe();
+      const lstb = this._lstbListe();
       if (!ags.length) {
         const pl = this._d.paperless || {};
         teile.push(`<div class="leer">${pl.da === false ? "Paperless-ngx ist in Home Assistant nicht eingerichtet." : pl.da ? "In Paperless ist noch keine Gehaltsabrechnung – Dokumenttyp „Gehaltsabrechnung“ (oder ein ähnlicher Name) bzw. ein Titel wie „Gehaltsabrechnung März 2026“." : "Die Abrechnungen werden gerade gelesen …"}</div>`);
         if (this._assistentDa()) teile.push(`<div class="knoepfe" style="justify-content:center"><button class="k haupt" data-aktion="hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Gehaltsabrechnung hochladen</button></div>`);
-        teile.push(this._svHtml(sv));
+        teile.push(this._lstbListeHtml(lstb), this._svHtml(sv));
         return teile.join("");
       }
       const jahre = this._jahre();
@@ -2973,14 +2974,14 @@
       teile.push(`<div class="leiste"><div class="chips">${jahre.map((j) => {
         const fehlt = zeigen.reduce((n, a) => n + (this._d.summen?.[a.key]?.[j]?.fehlt || 0), 0);
         return `<button class="${this._jahr === j ? "an" : ""}" data-aktion="jahr|${j}">${j}${fehlt ? ` <span class="zahl">${fehlt}</span>` : ""}</button>`;
-      }).join("")}</div>${agChips}${sv.length ? `<div class="chips"><button data-aktion="svZeigen" title="Zur Liste der Meldebescheinigungen weiter unten"><ha-icon icon="mdi:shield-account-outline" style="--mdc-icon-size:15px"></ha-icon>SV-Meldungen (${sv.length})</button></div>` : ""}</div>`);
+      }).join("")}</div>${agChips}${lstb.length || sv.length ? `<div class="chips">${lstb.length ? `<button data-aktion="listeZeigen|lstb" title="Zur Liste der Lohnsteuerbescheinigungen weiter unten"><ha-icon icon="mdi:file-percent-outline" style="--mdc-icon-size:15px"></ha-icon>Lohnsteuer (${lstb.length})</button>` : ""}${sv.length ? `<button data-aktion="listeZeigen|sv" title="Zur Liste der Meldebescheinigungen weiter unten"><ha-icon icon="mdi:shield-account-outline" style="--mdc-icon-size:15px"></ha-icon>SV-Meldungen (${sv.length})</button>` : ""}</div>` : ""}</div>`);
       const auswahl = this._ag === "alle" ? imJahr : imJahr.filter((a) => a.key === this._ag);
       teile.push(this._ueberblickHtml(auswahl));
       for (const a of auswahl) teile.push(this._agHtml(a));
       if (!auswahl.length) teile.push(`<div class="leer">Für ${esc(this._jahr)} gibt es keine Abrechnungen.</div>`);
       if (this._ag === "alle") teile.push(this._inaktivHtml(zeigen, imJahr));
       teile.push(this._ohneMonatHtml());
-      teile.push(this._svHtml(sv));
+      teile.push(this._lstbListeHtml(lstb), this._svHtml(sv));
       return teile.join("");
     }
 
@@ -3302,7 +3303,7 @@
       if (urlOk(lv.url)) knoepfe.push(`<button class="k mini" data-aktion="paperlessUrl|${esc(lv.id)}"><ha-icon icon="mdi:open-in-new"></ha-icon>In Paperless</button>`);
       if (lv.id && ["leer", "abweichung", "gesehen", "passt", "nur_bescheinigung"].includes(lv.status)) knoepfe.push(`<button class="k mini" data-aktion="korrigieren|${esc(lv.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon>${lv.status === "leer" ? "Werte eintragen" : "Korrigieren"}</button>`);
       const lstbDok = (this._d.lstb || []).find((x) => String(x.id) === String(lv.id));
-      const lstbForm = lstbDok && this._form?.art === "korrektur" && String(this._form.id) === String(lv.id) ? this._lstbFormHtml(lstbDok) : "";
+      const lstbForm = lstbDok && this._form?.ort !== "liste" && this._form?.art === "korrektur" && String(this._form.id) === String(lv.id) ? this._lstbFormHtml(lstbDok) : "";
       if (lv.status === "fehlt" && this._assistentDa()) knoepfe.push(`<button class="k mini haupt" data-aktion="hochladen|lstb|${esc(a.key)}"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Hochladen</button>`);
       return `<div class="lstb"><div class="kz"><ha-icon icon="${icon}" style="color:${farbe};--mdc-icon-size:18px"></ha-icon><span>${esc(text)}</span>${knoepfe.join("")}</div>
         ${tabelle}${lstbForm}
@@ -3332,6 +3333,61 @@
       if (!liste.length) return "";
       return `<h3><ha-icon icon="mdi:calendar-question"></ha-icon>Ohne Abrechnungsmonat<span class="r">${liste.length}</span></h3>
         <div class="details">${liste.map((d) => this._dokHtml(d, { ag: "", monat: "" })).join("")}</div>`;
+    }
+
+    // ------------------------------------------------------------------ Alle Lohnsteuerbescheinigungen als Liste (ab 1.13)
+    _lstbListe() {
+      const keys = (this._c?.arbeitgeber || []).length ? new Set(this._arbeitgeber().map((a) => a.key)) : null;
+      return (this._d?.lstb || []).filter((d) => d.art !== "ignorieren" && (!keys || keys.has(d.ag)))
+        .sort((a, b) => (b.jahr || 0) - (a.jahr || 0) || String(b.datum || "").localeCompare(String(a.datum || "")));
+    }
+
+    // Vergleich mit den Abrechnungen – nur an der Bescheinigung, die im Jahr zählt
+    _lstbVergleich(d) {
+      const lv = this._d.summen?.[d.ag]?.[String(d.jahr)]?.lstb;
+      if (!lv || String(lv.id) !== String(d.id)) return "";
+      return { passt: "passt zur Summe der Abrechnungen", abweichung: "weicht von der Summe der Abrechnungen ab", gesehen: "weicht ab – als gesehen markiert" }[lv.status] || "";
+    }
+
+    _lstbListeHtml(liste) {
+      if (!liste.length) return "";
+      const namen = this._d.lstb_namen || {};
+      const text = PebsWeitergeben.text("Lohnsteuerbescheinigungen", ...liste.map((d) => `${d.jahr || "ohne Jahr"} – ${this._agName(d.ag)}: ${Object.keys(namen).filter((f) => ok(d.werte?.[f])).map((f) => `${namen[f]} ${eur(d.werte[f])}`).join(", ") || "Beträge nicht gelesen"}`));
+      const luecken = liste.filter((d) => this._lstbFehlt(d).length).length;
+      return `<h3 data-anker="lstb"><ha-icon icon="mdi:file-percent-outline"></ha-icon>Lohnsteuerbescheinigungen<span class="r">${liste.length} – alle Jahre${luecken ? ` · ${luecken} unvollständig` : ""}</span></h3>
+        <div class="sv">${liste.map((d) => this._lstbZeileHtml(d)).join("")}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:lstb", titel: "Lohnsteuerbescheinigungen", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
+        ${this._hilfe("lstbliste", "Was steht in dieser Liste?", [
+          "<b>Alle Lohnsteuerbescheinigungen</b> (früher Lohnsteuerkarte; neu in 1.13) aus Paperless über alle Jahre, neueste zuerst. Rechts steht der Bruttoarbeitslohn (Zeile 3). Neue erscheinen von selbst.",
+          "<b>Antippen</b> zeigt alle gelesenen Zeilen, das Dokument und ob die Beträge zur Summe deiner Abrechnungen passen. Den Vergleich Zeile für Zeile gibt es weiterhin oben beim Arbeitgeber im jeweiligen Jahr.",
+          "<b>Orange</b> heißt: Jahr, Bruttoarbeitslohn oder Lohnsteuer ließen sich nicht lesen (meist ein Scan). Über „Werte eintragen“ ergänzt du sie.",
+        ])}`;
+    }
+
+    _lstbFehlt(d) {
+      return [["Jahr", d.jahr], ["Bruttoarbeitslohn", ok(d.werte?.brutto)], ["Lohnsteuer", ok(d.werte?.lohnsteuer)]].filter(([, da]) => !da).map(([n]) => n);
+    }
+
+    _lstbZeileHtml(d) {
+      const key = `lb:${d.id}`;
+      const auf = this._offen.has(key);
+      const fehlt = this._lstbFehlt(d);
+      const vergleich = this._lstbVergleich(d);
+      const w = d.werte || {};
+      const namen = this._d.lstb_namen || {};
+      const form = this._form?.art === "korrektur" && this._form.ort === "liste" && String(this._form.id) === String(d.id);
+      const details = auf ? `<div class="details" data-key="${esc(`${key}:d`)}">
+          ${fehlt.length ? `<div style="color:${ORANGE}">${d.leer ? "Kein Text in Paperless." : `Nicht gelesen: ${esc(fehlt.join(", "))}.`} Bitte vom Dokument über „Werte eintragen“ ergänzen.</div>` : ""}
+          <div class="werte">${Object.keys(namen).filter((f) => ok(w[f])).map((f) => `<div class="${(d.hand || []).includes(f) ? "hand" : ""}"><span>${esc(namen[f])}</span><span>${eur(w[f])}</span></div>`).join("")}</div>
+          ${vergleich ? `<div>${esc(vergleich[0].toUpperCase() + vergleich.slice(1))}.</div>` : ""}
+          <div class="klein">${esc(d.titel || `Dokument ${d.id}`)}${d.datum ? ` · vom ${esc(datum(d.datum))}` : ""} · Paperless ${d.id}</div>
+          ${form ? this._lstbFormHtml(d) : `<div class="knoepfe">${urlOk(d.url) ? `<button class="k" data-aktion="paperlessUrl|${d.id}"><ha-icon icon="mdi:open-in-new"></ha-icon>In Paperless</button>` : ""}<button class="k" data-aktion="korrigieren|${d.id}|liste"><ha-icon icon="mdi:pencil-outline"></ha-icon>${fehlt.length ? "Werte eintragen" : "Korrigieren"}</button></div>`}
+          ${PebsVerbund.html(this, { herkunft: DOMAIN, id: key, bezuege: [`paperless:${d.id}`] })}</div>` : "";
+      return `<div class="sv-z ${auf ? "auf" : ""}" data-aktion="auf|${esc(key)}" data-key="${esc(key)}">
+          <ha-icon icon="${fehlt.length ? "mdi:alert-circle-outline" : "mdi:check-circle"}" style="color:${fehlt.length ? ORANGE : GRUEN}" title="${fehlt.length ? `nicht gelesen: ${esc(fehlt.join(", "))}` : "gelesen"}"></ha-icon>
+          <span class="b"><b>${esc(d.jahr || "Jahr unklar")} · Lohnsteuerbescheinigung</b>${(d.hand || []).length ? ` <span class="marke blau">✎</span>` : ""}
+            <div class="klein">${esc(this._agName(d.ag))}${ok(w.lohnsteuer) ? ` · Lohnsteuer ${eur(w.lohnsteuer)}` : ""}</div></span>
+          <span class="z">${eur(w.brutto)}</span></div>${details}`;
     }
 
     // ------------------------------------------------------------------ Meldebescheinigungen zur Sozialversicherung (ab 1.12)
@@ -3411,8 +3467,8 @@
       return (this._d.sv || []).find((m) => (m.dokumente || []).some((d) => String(d.id) === String(id) && (nr === undefined || String(d.nr) === String(nr))));
     }
 
-    _a_svZeigen() {
-      PebsPosition.zeigen(this.shadowRoot.querySelector('[data-anker="sv"]'), { oben: true });
+    _a_listeZeigen(liste) {
+      PebsPosition.zeigen(this.shadowRoot.querySelector(`[data-anker="${liste === "lstb" ? "lstb" : "sv"}"]`), { oben: true });
     }
 
     _a_svPaperless(id) {
@@ -3537,7 +3593,8 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
-        "<b>Meldungen zur Sozialversicherung (neu in 1.12):</b> Alle Meldebescheinigungen aus Paperless (Jahresmeldung, An- und Abmeldung) stehen ganz unten als eigene Liste über alle Jahre – mit Zeitraum, Arbeitgeber und gemeldetem Entgelt. „SV-Meldungen“ oben neben den Jahren springt hin. Antippen zeigt Einzugsstelle, Datum und das Dokument; Hochladen wie immer über den peBs Assistenten.",
+        "<b>Lohnsteuerbescheinigungen als Liste (neu in 1.13):</b> Alle Lohnsteuerbescheinigungen (früher Lohnsteuerkarte) stehen unten über alle Jahre in einer eigenen Liste, mit Bruttoarbeitslohn und Lohnsteuer. „Lohnsteuer“ oben neben den Jahren springt hin. Antippen zeigt alle Zeilen und das Dokument.",
+        "<b>Meldungen zur Sozialversicherung (neu in 1.12):</b> Alle Meldebescheinigungen aus Paperless (Jahresmeldung, An- und Abmeldung) stehen darunter als eigene Liste über alle Jahre – mit Zeitraum, Arbeitgeber und gemeldetem Entgelt. „SV-Meldungen“ oben neben den Jahren springt hin. Antippen zeigt Einzugsstelle, Datum und das Dokument; Hochladen wie immer über den peBs Assistenten.",
         "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
         "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.11):</b> Ein aufgeklappter Monat zeigt zugeklappt, was die anderen peBs-Integrationen zu seiner Abrechnung und Gutschrift wissen – das Dokument im peBs Assistenten, die Buchung in peBs Kontoauszüge (mit Verwendungszweck und Hinweisen), Claude-Fragen und Aufgaben dazu; „Öffnen“ springt hin. Dieselbe Zeile steht im Assistenten unter „Zu entscheiden“ (z. B. „Gutschrift weicht ab“). Die Gehaltsabrechnungen geben dafür nur Kennungen weiter (Paperless, Buchung), keine Beträge.",
         "<b>Claude antworten (neu in 1.10):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.",
@@ -3668,13 +3725,13 @@
       return [...(this._d.zeilen || []).flatMap((z) => z.dokumente || []), ...(this._d.ohne_monat || []), ...(this._d.lstb || [])];
     }
 
-    _a_korrigieren(id) {
+    _a_korrigieren(id, ort) {
       const d = this._alleDokumente().find((x) => String(x.id) === String(id));
       if (!d) return;
       const w = d.werte || {};
       const werte = { monat: d.monat || "", art: d.art || "regulaer", arbeitgeber: (this._d.zeilen || []).find((z) => (z.dokumente || []).some((x) => x.id === d.id))?.ag || "", leeren: false, jahr: d.doc_art === "lstb" ? String(d.jahr || "") : "" };
       for (const f of this._d.felder) werte[`w_${f.key}`] = ok(w[f.key]) ? zahlF(w[f.key]).replace("−", "-") : "";
-      this._form = { art: "korrektur", id: d.id, werte, vorher: { ...werte } };
+      this._form = { art: "korrektur", id: d.id, ort: ort === "liste" ? "liste" : "", werte, vorher: { ...werte } };
       this._darstellen();
     }
 

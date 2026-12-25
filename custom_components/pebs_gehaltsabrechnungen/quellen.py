@@ -33,7 +33,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 _FELDER = "id,title,created,created_date,modified,added,correspondent,document_type"
 _TITEL_ANFANG = re.compile(r"^\W*(?:(?:gehalts|lohn|entgelt|verdienst|bez(?:ü|ue)ge)\w*abrechnung|"
-                           r"lohnsteuerbescheinigung|(?:sv-)?meldebescheinigung|jahresmeldung|meldung\s+zur\s+sozial)", re.IGNORECASE)
+                           r"lohnsteuerbescheinigung|lohnsteuerkarte|(?:sv-)?meldebescheinigung|jahresmeldung|meldung\s+zur\s+sozial)", re.IGNORECASE)
 
 
 class QuellenFehler(Exception):
