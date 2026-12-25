@@ -25,6 +25,9 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
   **Personalnummern** (z. B. zwei Personen im Haushalt), bekommt jede eine eigene Reihe („Pers.-Nr. …12“ – nur die
   letzten zwei Ziffern; gespeichert wird nur eine Prüfsumme der Nummer).
 
+> **Start von Home Assistant (ab 1.11.3):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Was die Karte zeigt
 
 - **Je Jahr** (Chips oben, mit Zahl der fehlenden Monate) und **je Arbeitgeber**: Januar bis Dezember mit Brutto,

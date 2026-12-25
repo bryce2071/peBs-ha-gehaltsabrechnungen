@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.11.2";
+  const VERSION = "1.11.3";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -3407,6 +3407,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
         "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.11):</b> Ein aufgeklappter Monat zeigt zugeklappt, was die anderen peBs-Integrationen zu seiner Abrechnung und Gutschrift wissen – das Dokument im peBs Assistenten, die Buchung in peBs Kontoauszüge (mit Verwendungszweck und Hinweisen), Claude-Fragen und Aufgaben dazu; „Öffnen“ springt hin. Dieselbe Zeile steht im Assistenten unter „Zu entscheiden“ (z. B. „Gutschrift weicht ab“). Die Gehaltsabrechnungen geben dafür nur Kennungen weiter (Paperless, Buchung), keine Beträge.",
         "<b>Claude antworten (neu in 1.10):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.",
         "<b>Woher:</b> alle Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus Paperless – Dokumenttyp „Gehaltsabrechnung“ (auch Lohn-, Entgelt-, Verdienstabrechnung, Bezügemitteilung …) bzw. „Lohnsteuerbescheinigung“, dazu Dokumente ohne Typ mit passendem Titel. Die Integration liest nur.",
