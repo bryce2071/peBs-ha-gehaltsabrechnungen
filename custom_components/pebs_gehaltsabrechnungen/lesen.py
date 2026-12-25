@@ -20,7 +20,7 @@ import hashlib
 import re
 from typing import Any
 
-from .const import FELDER, TYPEN_ABRECHNUNG, TYPEN_ABRECHNUNG_GENAU, TYPEN_LSTB
+from .const import FELDER, MAX_MELDUNGEN, SV_GRUENDE, TYPEN_ABRECHNUNG, TYPEN_ABRECHNUNG_GENAU, TYPEN_LSTB
 
 # ---------------------------------------------------------------- Zahlen
 
@@ -569,19 +569,109 @@ def _lstb_jahr(zeilen: list[str], titel: str, datum: str, heute: date | None) ->
     return None, "", "", ""
 
 
+# ---------------------------------------------------------------- Meldebescheinigung zur Sozialversicherung (1.12.0)
+
+_SV_KOPF = re.compile(r"meldebescheinigung\s+zur\s+so[zs]\w*versicherung", re.IGNORECASE)
+_SV_STORNO = re.compile(r"\w+rung:?\s+einer\s+bereits", re.IGNORECASE)  # leerer Formularteil für Stornierungen
+_SV_GRUND = re.compile(r"(?<!\d)(?P<code>\d{2})\s*=\s*(?P<text>[^\n]*meldung)", re.IGNORECASE)
+_SV_GRUND_NR = re.compile(r"grund\s+der\s+abgabe\D{0,40}?(?<!\d)(?P<code>\d{2})(?![\d.])", re.IGNORECASE)
+_SV_TAG = r"\d{1,2}\.\s?\d{1,2}\.\s?\d{4}(?!\d)"
+_SV_ZEITRAUM = re.compile(r"zeitraum\s+(?:von|ab)\s+(?P<von>" + _SV_TAG + r")(?:\s+bis\s+(?P<bis>" + _SV_TAG + r"))?",
+                          re.IGNORECASE)
+_SV_BEREICH = re.compile(r"personengruppe(.*?)beitragsgruppen", re.IGNORECASE | re.DOTALL)
+_SV_ENTGELT = re.compile(r"(?:meldeentgelt[ \t]*:?|rentenberechnung)[ \t:|\[_]*"
+                         r"(?P<ganz>\d{1,3}(?:\.\d{3})+|\d{1,7})(?:,\d{2})?(?![\d.])", re.IGNORECASE)
+_SV_KASSE = re.compile(r"einzugsstelle[ \t]*:[ \t]*(?:\d{6,9}[ \t]*=[ \t]*)?(?P<name>[A-Za-zÄÖÜäöü][^\n,|]{1,60})",
+                       re.IGNORECASE)
+# „Datum:“ mit großem D – nicht Geburtsdatum oder Druckdatum
+_SV_GESENDET = re.compile(r"(?:Sendedatum|(?<![A-Za-zäöü])Datum)[ \t]*:[ \t]*(?P<tag>" + _SV_TAG + ")")
+_SV_FIRMA = re.compile(r"^[ \t]*arbeitgeber[ \t]*:[ \t]*\d{6,9}[ \t]*=[ \t]*(?P<name>[^\n]{2,90})", re.IGNORECASE | re.MULTILINE)
+_SV_RECHTSFORM = re.compile(r"\b(?:GmbH|mbH|KGaA|KG|OHG|AG|SE|UG|eG|e\.\s?V\.?|e\.\s?K\.?)(?![\w.-])")
+
+
+def _tag(roh: Any, heute: date) -> str:
+    """„01.02.2025“ → „2025-02-01“; Unmögliches und (Lesefehler) Zukünftiges → leer."""
+    teile = re.findall(r"\d+", str(roh or ""))
+    try:
+        t = date(int(teile[2]), int(teile[1]), int(teile[0]))
+    except (IndexError, ValueError):
+        return ""
+    return t.isoformat() if 1950 <= t.year and t <= heute else ""
+
+
+def _sv_firma(teil: str) -> str:
+    m = _SV_FIRMA.search(teil)
+    if m:
+        return re.sub(r",?\s*Firma\s*$", "", m.group("name")).strip(" ,")[:80]
+    for z in teil.split("\n")[1:25]:
+        z = re.split(r"\d{2}\s*=", z)[0].strip(" ,|_?")
+        if _SV_RECHTSFORM.search(z):
+            return z[:80]
+    return ""
+
+
+def _sv_zeitraum(kopf: str, grund: str, heute: date) -> tuple[str, str]:
+    m = _SV_ZEITRAUM.search(kopf)
+    if m:
+        return _tag(m.group("von"), heute), _tag(m.group("bis"), heute)
+    b = _SV_BEREICH.search(kopf)
+    tage = sorted({t for x in re.findall(r"(?<!\d)" + _SV_TAG, b.group(1)) if (t := _tag(x, heute))}) if b else []
+    if not tage:
+        return "", ""
+    if len(tage) == 1:  # nur ein Tag lesbar: bei einer Anmeldung der Beginn, sonst das Ende
+        return (tage[0], "") if grund[:1] == "1" else ("", tage[0])
+    return tage[0], tage[-1]
+
+
+def sv_lesen(text: str, heute: date | None = None) -> dict[str, Any]:
+    """Meldebescheinigung zur Sozialversicherung (§ 28a SGB IV / § 25 DEÜV): je Meldung Grund der Abgabe, Zeitraum,
+    gemeldetes Entgelt (volle Euro), Einzugsstelle, Datum und Arbeitgeber. Ein Dokument kann mehrere Meldungen
+    enthalten (z. B. Abmeldung und Jahresmeldung). Versicherungsnummer, Geburtsdatum und Name werden nicht gelesen."""
+    heute = heute or date.today()
+    ganz = "\n".join(_zeilen(text))
+    stellen = [m.start() for m in _SV_KOPF.finditer(ganz)] or [0]
+    meldungen: list[dict[str, Any]] = []
+    for a, e in zip(stellen, [*stellen[1:], len(ganz)], strict=True):
+        teil = ganz[a:e]
+        storno = _SV_STORNO.search(teil)
+        kopf = teil[:storno.start()] if storno else teil
+        g = _SV_GRUND.search(kopf) or _SV_GRUND_NR.search(kopf)
+        grund = g.group("code") if g and g.group("code") in SV_GRUENDE else ""
+        if not grund and g and "jahresmeldung" in (g.groupdict().get("text") or "").lower():
+            grund = "50"  # Schlüssel falsch gelesen, das Wort daneben ist eindeutig
+        von, bis = _sv_zeitraum(kopf, grund, heute)
+        m = _SV_ENTGELT.search(kopf)
+        entgelt = float(m.group("ganz").replace(".", "")) if m else None
+        if not (grund or von or bis or entgelt is not None):
+            continue  # Folgeseite oder nichts lesbar
+        kasse, gesendet = _SV_KASSE.search(teil), _SV_GESENDET.search(kopf)
+        meldungen.append({"grund": grund, "von": von, "bis": bis, "entgelt": entgelt,
+                          "kasse": kasse.group("name").strip() if kasse else "",
+                          "gesendet": _tag(gesendet.group("tag"), heute) if gesendet else "", "firma": _sv_firma(teil)})
+    return {"meldungen": meldungen[:MAX_MELDUNGEN], "leer": not ganz.strip()}
+
+
 # ---------------------------------------------------------------- Art des Dokuments
+
+# „Meldebescheinigung“ allein kann auch vom Einwohnermeldeamt sein – es braucht die Sozialversicherung dazu
+_SV_WORT = r"(?:sozialvers\w*|\bsv\b)"
+_SV_MELD = r"(?:meldebescheinigung|jahresmeldung|sv-meldung)"
+_SV_ART = re.compile(_SV_WORT + r".*" + _SV_MELD + "|" + _SV_MELD + r".*" + _SV_WORT
+                     + r"|meldung\s+zur\s+sozialvers|sozialversicherungsmeldung")
 
 def norm(text: Any) -> str:
     return re.sub(r"\s+", " ", str(text or "").strip().lower())
 
 
 def typ_art(name: Any, weitere: list[str] | None = None, weitere_lstb: list[str] | None = None) -> str:
-    """„lstb“, „abrechnung“ oder „“ nach dem Namen des Dokumenttyps in Paperless."""
+    """„lstb“, „sv“ (Meldebescheinigung, ab 1.12.0), „abrechnung“ oder „“ nach dem Namen des Dokumenttyps in Paperless."""
     n = norm(name)
     if not n:
         return ""
     if any(norm(x) == n for x in weitere_lstb or []) or any(w in n for w in TYPEN_LSTB):
         return "lstb"
+    if _SV_ART.search(n):
+        return "sv"
     if any(norm(x) == n for x in weitere or []) or any(w in n for w in TYPEN_ABRECHNUNG) \
             or n in TYPEN_ABRECHNUNG_GENAU:
         return "abrechnung"
@@ -592,6 +682,8 @@ def titel_art(titel: Any) -> str:
     t = norm(titel)
     if any(w in t for w in TYPEN_LSTB):
         return "lstb"
+    if _SV_ART.search(t):
+        return "sv"
     if any(w in t for w in TYPEN_ABRECHNUNG):
         return "abrechnung"
     return ""

@@ -36,12 +36,14 @@ from .const import (
     LSTB_NAMEN,
     MAX_ARBEITGEBER,
     MAX_KORREKTUREN,
+    MAX_MELDUNGEN,
     MAX_PAUSEN,
     MAX_TEXT,
     MAX_TYPEN,
     NACHFRIST_TAGE,
     STEUER_FELDER,
     SV_FELDER,
+    SV_GRUENDE,
     TOLERANZ_EUR,
 )
 
@@ -228,6 +230,22 @@ def _ende_mit_pausen(ende: str, pausen: list[dict[str, str]]) -> tuple[str, list
     return ende, rest
 
 
+def _meldung_sauber(m: Any) -> dict[str, Any]:
+    """Von Hand eingetragene Angaben einer Meldung zur Sozialversicherung (ab 1.12.0)."""
+    if not isinstance(m, dict):
+        return {}
+    aus: dict[str, Any] = {}
+    if str(m.get("grund") or "") in SV_GRUENDE:
+        aus["grund"] = str(m["grund"])
+    for f in ("von", "bis"):
+        if t := _datum(m.get(f)):
+            aus[f] = t.isoformat()
+    x = m.get("entgelt")
+    if isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e8:
+        aus["entgelt"] = r2(x)
+    return aus
+
+
 def _korrektur_sauber(k: dict[str, Any]) -> dict[str, Any]:
     aus: dict[str, Any] = {}
     if monat_ok(k.get("monat")):
@@ -249,6 +267,10 @@ def _korrektur_sauber(k: dict[str, Any]) -> dict[str, Any]:
                 werte[f] = r2(v)
     if werte:
         aus["werte"] = werte
+    meldungen = {str(nr): m for nr, roh in (k.get("meldungen") or {}).items()
+                 if str(nr).isdigit() and int(nr) < MAX_MELDUNGEN and (m := _meldung_sauber(roh))}
+    if meldungen:  # ab 1.12.0: Meldebescheinigung, je Meldung (Nummer im Dokument)
+        aus["meldungen"] = meldungen
     if k.get("geaendert"):
         aus["geaendert"] = txt(k.get("geaendert"), 32)
     return aus
@@ -520,6 +542,9 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
             gehalt[str(g["id"])] = g
     _bank_zuordnen(wirksam, list(gehalt.values()))
     _arbeitgeber_festlegen(wirksam, sp)
+    # Meldebescheinigungen (ab 1.12.0) stehen in einer eigenen Liste – sie zählen nicht bei Monaten und Arbeitgebern
+    sv_docs = [d for d in wirksam if d.get("doc_art") == "sv"]
+    wirksam = [d for d in wirksam if d.get("doc_art") != "sv"]
     abrechnungen = [d for d in wirksam if d.get("doc_art") == "abrechnung"]
     bescheinigungen = [d for d in wirksam if d.get("doc_art") == "lstb"]
     ohne_monat = [d for d in abrechnungen if not monat_ok(d.get("monat"))]
@@ -722,6 +747,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         "arbeitgeber": arbeitgeber, "zeilen": zeilen, "summen": summen, "gesamt": gesamt, "jahre": jahre_alle,
         "ohne_monat": [_dok_kurz(d) for d in sorted(ohne_monat, key=_reihenfolge)],
         "lstb": [_lstb_kurz(d) for d in sorted(bescheinigungen, key=lambda d: (d.get("jahr") or 0, d["id"]))],
+        "sv": sv_liste(sv_docs, arbeitgeber, sp),
         "hinweise": hinweise, "offen": {"fehlt": offen["fehlt"], "pruefen": offen["pruefen"]},
         "entscheidungen": offen["entscheidungen"], "konto": konto_stat, "fremde": fremde,
         "bank_zugeordnet": sum(1 for d in abrechnungen if d.get("bank_partei")),
@@ -729,6 +755,48 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         "lesen_anfragen": lesen_anfragen(wirksam, lesen_sp, einst),
         "lesen": lesen_uebersicht(lesen_sp, offen["vorschlaege"], offen["konto_wartet"]),
     }
+
+
+def _sv_arbeitgeber(d: dict[str, Any], firma: str, arbeitgeber: list[dict[str, Any]]) -> tuple[str, str]:
+    """Arbeitgeber einer Meldung → (Kennung, Name). Der Name auf der Meldung zählt vor dem Korrespondenten in
+    Paperless (der heißt oft nur „Arbeitgeber“); Schreibweisen wie „Beispiel-Hof“ und „Beispielhof“ gelten als gleich."""
+    bekannt = {a["key"]: a["name"] for a in arbeitgeber if not a.get("unklar") and a["key"] != OHNE}
+    eng = ag_schluessel(firma).replace("-", "")
+    if firma:
+        treffer = [k for k in bekannt if len(b := k.split("~")[0].replace("-", "")) >= 4 and eng.startswith(b)]
+        if treffer:
+            key = d["ag"] if d["ag"] in treffer else treffer[0]
+            return key, bekannt[key]
+        return ag_schluessel(firma), firma
+    if d["ag"] in bekannt:
+        return d["ag"], bekannt[d["ag"]]
+    return d["ag"], d.get("korrespondent") or "Ohne Arbeitgeber"
+
+
+def sv_liste(docs: list[dict[str, Any]], arbeitgeber: list[dict[str, Any]], sp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Alle Meldungen zur Sozialversicherung, neueste zuerst (ab 1.12.0). Dieselbe Meldung in mehreren Dokumenten
+    (gleicher Arbeitgeber, Grund, Zeitraum und Entgelt) steht einmal da, mit allen Dokumenten."""
+    aus: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for d in sorted(docs, key=lambda d: (str(d.get("datum") or ""), int(d["id"]))):
+        hand = (sp["korrekturen"].get(str(d["id"])) or {}).get("meldungen") or {}
+        for nr, gelesen in enumerate(d.get("meldungen") or [{}]):  # nichts gelesen: eine leere Zeile zum Eintragen
+            m = {**gelesen, **(hand.get(str(nr)) or {})}
+            key, name = _sv_arbeitgeber(d, m.get("firma") or "", arbeitgeber)
+            grund, von, bis, entgelt = m.get("grund") or "", m.get("von") or "", m.get("bis") or "", m.get("entgelt")
+            fehlt = [n for n, da in (("Grund", grund), ("Beginn", von), ("Ende", bis or grund[:1] == "1"),
+                                     ("Entgelt", entgelt is not None or grund[:1] == "1")) if not da]
+            dok = {"id": d["id"], "nr": nr, "titel": d.get("titel") or "", "datum": d.get("datum") or "",
+                   "url": d.get("url") or "", "hand": str(nr) in hand}
+            gleich = (key, grund, von, bis, entgelt) if not fehlt else (d["id"], nr)
+            if gleich in aus:
+                aus[gleich]["dokumente"].append(dok)
+                continue
+            aus[gleich] = {"id": f"{d['id']}:{nr}", "ag": key, "name": name, "grund": grund,
+                           "grund_name": SV_GRUENDE.get(grund, ""), "von": von, "bis": bis, "entgelt": entgelt,
+                           "kasse": m.get("kasse") or "", "gesendet": m.get("gesendet") or "", "fehlt": fehlt,
+                           "leer": bool(d.get("leer")), "dokumente": [dok]}
+    return sorted(aus.values(), key=lambda x: (x["bis"] or x["von"] or x["dokumente"][0]["datum"], x["von"], x["grund"]),
+                  reverse=True)
 
 
 def _reihe_fuer(g: dict[str, Any], serien: dict[str, list[str]], median_aus: dict[str, float]) -> str:
@@ -1262,6 +1330,35 @@ def korrektur_setzen(sp: dict[str, Any], d: dict[str, Any], zeit: str) -> dict[s
             k["werte"] = werte
         else:
             k.pop("werte", None)
+    if isinstance(d.get("meldung"), dict):  # Meldebescheinigung (ab 1.12.0): Angaben einer Meldung, leer = wie gelesen
+        from .lesen import zahl_lesen  # noqa: PLC0415 – vermeidet einen Kreis beim Laden
+
+        roh = d["meldung"]
+        nr = str(roh.get("nr") if roh.get("nr") is not None else 0)
+        if not nr.isdigit() or int(nr) >= MAX_MELDUNGEN:
+            return {"ok": False, "fehler": "Unbekannte Meldung."}
+        neu = dict((k.get("meldungen") or {}).get(nr) or {})
+        for f in ("grund", "von", "bis", "entgelt"):
+            if f not in roh:
+                continue
+            v = roh[f]
+            if v in ("", None):
+                neu.pop(f, None)
+                continue
+            if f == "entgelt":
+                if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", str(v).strip()):  # „38.500“: Tausenderpunkt, keine Cent
+                    v = str(v).replace(".", "")
+                v = zahl_lesen(v)
+                if v is None or v < 0:
+                    return {"ok": False, "fehler": "Entgelt: bitte eine Zahl, z. B. 38.500."}
+            elif f == "grund" and str(v) not in SV_GRUENDE:
+                return {"ok": False, "fehler": "Unbekannter Grund der Abgabe."}
+            elif f in ("von", "bis") and not _datum(v):
+                return {"ok": False, "fehler": "Datum bitte als JJJJ-MM-TT."}
+            neu[f] = v
+        if neu.get("von") and neu.get("bis") and str(neu["bis"]) < str(neu["von"]):
+            return {"ok": False, "fehler": "Das Ende liegt vor dem Beginn."}
+        k["meldungen"] = {**(k.get("meldungen") or {}), nr: neu}
     # nur „geändert“ übrig (alles zurückgenommen) → keine Korrektur mehr
     sauber = _korrektur_sauber({x: v for x, v in k.items() if x != "geaendert"})
     k = {**sauber, "geaendert": zeit} if sauber else {}
@@ -1895,6 +1992,13 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
         "mit_jahreswerten": sum(1 for d in abr if d.get("jahr")), "monat_aus": monat_quelle, "arten": arten,
         "bescheinigungen": len(lstb), "bescheinigung_felder": {f: sum(1 for d in lstb if f in (d.get("werte") or {}))
                                                              for f in LSTB_FELDER},
+        # ab 1.12.0: Meldebescheinigungen zur Sozialversicherung
+        "meldebescheinigungen": sum(1 for d in dokumente if d.get("doc_art") == "sv"),
+        "meldungen": len(erg.get("sv") or []),
+        "meldungen_unvollstaendig": sum(1 for m in erg.get("sv") or [] if m.get("fehlt")),
+        "meldungen_mehrfach_abgelegt": sum(1 for m in erg.get("sv") or [] if len(m.get("dokumente") or []) > 1),
+        "meldungen_ohne_firma": sum(1 for d in dokumente if d.get("doc_art") == "sv"
+                                    for m in d.get("meldungen") or [] if not m.get("firma")),
         "bescheinigung_ohne_jahr": sum(1 for d in lstb if not d.get("jahr")),
         "arbeitgeber": len(erg.get("arbeitgeber") or []), "monate": status, "konto": erg.get("konto") or {},
         # ab 1.9.0: deaktivierte Arbeitgeber (Ende gesetzt) und Pausen

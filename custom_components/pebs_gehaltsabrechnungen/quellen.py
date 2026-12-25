@@ -33,7 +33,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 _FELDER = "id,title,created,created_date,modified,added,correspondent,document_type"
 _TITEL_ANFANG = re.compile(r"^\W*(?:(?:gehalts|lohn|entgelt|verdienst|bez(?:ü|ue)ge)\w*abrechnung|"
-                           r"lohnsteuerbescheinigung)", re.IGNORECASE)
+                           r"lohnsteuerbescheinigung|(?:sv-)?meldebescheinigung|jahresmeldung|meldung\s+zur\s+sozial)", re.IGNORECASE)
 
 
 class QuellenFehler(Exception):
@@ -96,7 +96,7 @@ async def _namen(hass: HomeAssistant, zugang: dict[str, Any], art: str) -> dict[
 
 async def paperless_dokumente(hass: HomeAssistant, zugang: dict[str, Any], typen: list[str],
                               typen_lstb: list[str]) -> dict[str, Any]:
-    """Alle Gehaltsabrechnungen und Lohnsteuerbescheinigungen: über den Dokumenttyp (Name passt) und über den Titel.
+    """Alle Gehaltsabrechnungen, Lohnsteuer- und Meldebescheinigungen: über den Dokumenttyp (Name passt) und über den Titel.
     Antwort: dokumente (nur Angaben, ohne Text), typen (gefundene Dokumenttypen mit Art), vollstaendig."""
     doktypen = await _namen(hass, zugang, "document_types")
     korrespondenten = await _namen(hass, zugang, "correspondents")

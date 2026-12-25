@@ -58,6 +58,10 @@
           "name": "Jahr",
           "description": "Jahr einer Lohnsteuerbescheinigung."
         },
+        "meldung": {
+          "name": "Meldung zur Sozialversicherung",
+          "description": "Angaben einer Meldung auf einer Meldebescheinigung: nr (0 = die erste im Dokument), grund (Schlüssel, z. B. 50), von, bis (JJJJ-MM-TT), entgelt. Leer = wie gelesen."
+        },
         "zuruecksetzen": {
           "name": "Zurücksetzen",
           "description": "Alle Korrekturen dieses Dokuments entfernen."

@@ -81,6 +81,13 @@
     über Pausen; je Arbeitgeber `seit` (Beginn vor „prüfen ab“), `gutschrift_bis` (letzter Monat mit Gutschrift),
     `pausen`. Karte: „Deaktivieren“/„Wieder aktivieren“ im Kopf des Arbeitgebers (Formular `_deaktFormHtml`, `ort`
     jahr|einst), Pausenmonate als eine Zeile (`_mitPausen`), deaktivierte in späteren Jahren unten (`_inaktivHtml`).
+  - Ab 1.12.0 – Meldebescheinigungen zur Sozialversicherung (`doc_art` „sv“): `lesen.sv_lesen` (zwei Formulararten:
+    „Meldeentgelt : …“ mit „Zeitraum von … bis …“ und das Kästchen-Formular „Beschäftigungszeit“/„Entgelt
+    Rentenberechnung“; je Überschrift eine Meldung, der leere Storno-Teil zählt nicht), `_SV_ART` (braucht
+    „Sozialversicherung“ oder „SV“ – sonst Einwohnermeldeamt). `auswerten` nimmt sie nach `_arbeitgeber_festlegen` aus
+    `wirksam` heraus (keine Monate, keine Summen, nicht an Claude) → `logik.sv_liste` (Feld `sv`; Arbeitgeber nach dem
+    Namen auf der Meldung, gleiche Meldungen zusammengefasst). Korrektur `meldungen: {nr: {grund, von, bis, entgelt}}`
+    über den Dienst `korrektur` mit `meldung`. Karte: `_svHtml`. Schlüssel der Gründe in `const.SV_GRUENDE`.
 - Home-Assistant-Teil: `quellen.py` (Paperless-ngx, peBs Kontoauszüge), `kern.py` (Speicher `.storage/pebs_gehaltsabrechnungen` mit `gelesen` = Angaben und Leseergebnis je Paperless-Kennung, Zeitplan, Signale, Dienste, Diagnose, Fundstelle der Karte), `__init__.py` (Dienste mit Rechteprüfung, Websocket `pebs_gehaltsabrechnungen/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf Kopien (`Kern._rechnen`); Lesen der Texte ebenso (`_lesen_sync`).
 

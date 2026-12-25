@@ -162,3 +162,60 @@ Bankverb. Überweisungsbetrag Auszahlungsbeirag Auszahlungsbetrag
 2.595,39 EUR 2,595,39 EUR IBAN: DE12 3456 7890 1234 5678 90
 2.595,39 EUR
 """
+
+# Meldebescheinigungen zur Sozialversicherung (ab 1.12.0) – frei erfunden
+SV_JAHR = """Meldebescheinigung zur Sozialversicherung für den Arbeitnehmer nach § 28a Absatz 5 SGB IV
+
+Musterfirma GmbH & Co. KG
+Musterweg 1
+12345 Musterstadt
+
+Erika Muster Personalnummer: 77
+Geburtsdatum: 01.02.1980
+
+Grund der Abgabe : 50 = Jahresmeldung für den Zeitraum von 01.01.2024 bis
+31.12.2024
+
+Sendedatum : 20.01.2025 10 : 00
+
+Arbeitgeber : 11111111 = Musterfirma GmbH & Co. KG, Firma
+Einzugsstelle : 22222222 = Musterkasse, Musterstadt
+
+Meldeentgelt : 030000 Euro
+Krankenversicherung : 1 = allgemeiner Beitrag
+
+Lohn+Gehalt Druckdatum: 21.01.2025
+"""
+
+_SV_KASTEN = """Meldebescheinigung zur Sozialversicherung für den Arbeitnehmer nach § 25 DEÜV
+AG-Betriebsnummer:
+33333333
+Grund der Abgabe
+{grund}
+Beispiel-Hof Muster KG
+Musterallee 2 * 12345 Musterstadt
+Geburtsdatum: 01.02.1980
+Datum: 11.02.2022
+Beschäftigungszeit: Mehrfach- Rechtskreis
+von bis Personengruppe beschäftigung Ost West
+{tage} 101=Beispielgruppe
+Beitragsgruppen Angaben zur Tätigkeit
+Beitragspflichtiges Bruttoarbeitsentgelt / Entgelt Rentenberechnung {entgelt}
+
+Stornierung einer bereits abgegebenen Meldung
+Grund der Abgabe
+Beschäftigungszeit: Mehrfach- Rechtskreis
+von bis Personengruppe beschäftigung Ost West
+Beitragsgruppen Angaben zur Tätigkeit
+Beitragspflichtiges Bruttoarbeitsentgelt / Entgelt Rentenberechnung
+Name der Einzugsstelle: Beispielkasse
+Betriebsnummer der Einzugsstelle: 44444444
+"""
+SV_ZWEI = (_SV_KASTEN.format(grund="30=Abmeldung wegen Ende einer Beschäftigung", tage="01.01.2022 25.01.2022",
+                             entgelt="000200")
+           + _SV_KASTEN.format(grund="50=Jahresmeldung", tage="10.05.2021 31.12.2021", entgelt="004000"))
+# Schlechter Scan: Beginn unlesbar, ein Datum in der Zukunft, Schlüssel falsch gelesen, Überschrift des Zeitraums weg
+SV_SCAN = (_SV_KASTEN.format(grund="30=Abmeldung wegen Ende", tage="~ x1 1. 2020] [22.01.2020\n[22.01.2020\n22. ]|",
+                             entgelt="000100")
+           + _SV_KASTEN.format(grund="80=Jahresmeldung", tage="09.05.2041\n[09.04.2019\n09. || [31.12.2019 |",
+                               entgelt="003000")).replace("Beschäftigungszeit:", "Bexchaftjgungxz")

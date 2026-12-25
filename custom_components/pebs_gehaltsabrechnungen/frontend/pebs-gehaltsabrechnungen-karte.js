@@ -6,14 +6,14 @@
  * arbeitgeber: [musterfirma]    # optional: nur diese Arbeitgeber (Kennung oder Name)
  *
  * Alle Daten kommen von der Integration „peBs Gehaltsabrechnungen“ (Dienst pebs_gehaltsabrechnungen.daten): Sie liest
- * Gehaltsabrechnungen und Lohnsteuerbescheinigungen aus Paperless und die Gutschriften aus peBs Kontoauszüge.
+ * Gehaltsabrechnungen, Lohnsteuer- und Meldebescheinigungen (Sozialversicherung) aus Paperless und die Gutschriften aus peBs Kontoauszüge.
  * Hochgeladen wird über den peBs Assistenten (window.pebsAssistent.oeffnen), fehlende und unklare Abrechnungen
  * entscheidet man dort unter „Zu entscheiden“. Sprung hierher: ?pebs_gehalt=<Jahr> bzw. ?pebs_gehalt=<JJJJ-MM>.
  * Quelle: peBs (MIT-Lizenz)
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.11.3";
+  const VERSION = "1.12.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -200,6 +200,14 @@
     .pebs-hilfe-text { font-size:.84rem; line-height:1.45; padding-top:6px; color:var(--primary-text-color); }
     .pebs-hilfe-text ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px; }
     .pebs-hilfe-text p { margin:6px 0 0; } .pebs-hilfe-text b { font-weight:600; }
+    .sv { border:1px solid var(--divider-color); border-radius:14px; margin:6px 0 10px; padding:2px 8px; overflow:hidden; }
+    .sv-z { display:grid; grid-template-columns:22px minmax(0, 1fr) auto; gap:2px 8px; align-items:center; padding:8px 4px; border-bottom:1px solid var(--divider-color); cursor:pointer; font-size:.86rem; }
+    .sv-z:last-child { border-bottom:0; }
+    .sv-z.auf { background:rgba(127,127,127,.06); }
+    .sv-z ha-icon { --mdc-icon-size:18px; }
+    .sv-z .b { min-width:0; overflow-wrap:anywhere; line-height:1.3; }
+    .sv-z .b b { font-weight:600; }
+    .sv-z .z { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:600; }
     .aus { opacity:.55; }
     details.fremde > summary { cursor:pointer; }
     details.fremde ul { margin:4px 0 0; padding-left:18px; }
@@ -2948,10 +2956,12 @@
       if (this._einst) teile.push(this._einstHtml());
       teile.push(this._hinweiseHtml());
       const ags = this._arbeitgeber();
+      const sv = this._svListe();
       if (!ags.length) {
         const pl = this._d.paperless || {};
         teile.push(`<div class="leer">${pl.da === false ? "Paperless-ngx ist in Home Assistant nicht eingerichtet." : pl.da ? "In Paperless ist noch keine Gehaltsabrechnung – Dokumenttyp „Gehaltsabrechnung“ (oder ein ähnlicher Name) bzw. ein Titel wie „Gehaltsabrechnung März 2026“." : "Die Abrechnungen werden gerade gelesen …"}</div>`);
         if (this._assistentDa()) teile.push(`<div class="knoepfe" style="justify-content:center"><button class="k haupt" data-aktion="hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Gehaltsabrechnung hochladen</button></div>`);
+        teile.push(this._svHtml(sv));
         return teile.join("");
       }
       const jahre = this._jahre();
@@ -2963,13 +2973,14 @@
       teile.push(`<div class="leiste"><div class="chips">${jahre.map((j) => {
         const fehlt = zeigen.reduce((n, a) => n + (this._d.summen?.[a.key]?.[j]?.fehlt || 0), 0);
         return `<button class="${this._jahr === j ? "an" : ""}" data-aktion="jahr|${j}">${j}${fehlt ? ` <span class="zahl">${fehlt}</span>` : ""}</button>`;
-      }).join("")}</div>${agChips}</div>`);
+      }).join("")}</div>${agChips}${sv.length ? `<div class="chips"><button data-aktion="svZeigen" title="Zur Liste der Meldebescheinigungen weiter unten"><ha-icon icon="mdi:shield-account-outline" style="--mdc-icon-size:15px"></ha-icon>SV-Meldungen (${sv.length})</button></div>` : ""}</div>`);
       const auswahl = this._ag === "alle" ? imJahr : imJahr.filter((a) => a.key === this._ag);
       teile.push(this._ueberblickHtml(auswahl));
       for (const a of auswahl) teile.push(this._agHtml(a));
       if (!auswahl.length) teile.push(`<div class="leer">Für ${esc(this._jahr)} gibt es keine Abrechnungen.</div>`);
       if (this._ag === "alle") teile.push(this._inaktivHtml(zeigen, imJahr));
       teile.push(this._ohneMonatHtml());
+      teile.push(this._svHtml(sv));
       return teile.join("");
     }
 
@@ -3323,6 +3334,125 @@
         <div class="details">${liste.map((d) => this._dokHtml(d, { ag: "", monat: "" })).join("")}</div>`;
     }
 
+    // ------------------------------------------------------------------ Meldebescheinigungen zur Sozialversicherung (ab 1.12)
+    _svListe() {
+      const alle = this._d?.sv || [];
+      if (!(this._c?.arbeitgeber || []).length) return alle;
+      const keys = new Set(this._arbeitgeber().map((a) => a.key));
+      return alle.filter((m) => keys.has(m.ag));
+    }
+
+    _svZeitraum(m) {
+      if (m.von && m.bis) return `${datum(m.von)} – ${datum(m.bis)}`;
+      return m.von ? `ab ${datum(m.von)}` : m.bis ? `bis ${datum(m.bis)}` : "Zeitraum nicht gelesen";
+    }
+
+    _svHtml(liste) {
+      if (!liste.length) return "";
+      const text = PebsWeitergeben.text("Meldungen zur Sozialversicherung", ...liste.map((m) => `${this._svZeitraum(m)}: ${m.grund_name || "Meldung"} – ${m.name}${ok(m.entgelt) ? ` – ${eur(m.entgelt, m.entgelt % 1 ? 2 : 0)}` : ""}`));
+      const unvollstaendig = liste.filter((m) => (m.fehlt || []).length).length;
+      return `<h3 data-anker="sv"><ha-icon icon="mdi:shield-account-outline"></ha-icon>Meldungen zur Sozialversicherung<span class="r">${liste.length} – alle Jahre${unvollstaendig ? ` · ${unvollstaendig} unvollständig` : ""}</span></h3>
+        <div class="sv">${liste.map((m) => this._svZeileHtml(m)).join("")}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:sv", titel: "Meldungen zur Sozialversicherung", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
+        ${this._hilfe("sv", "Was sind diese Meldungen?", [
+          "<b>Meldebescheinigungen zur Sozialversicherung</b> (neu in 1.12): Der Arbeitgeber meldet der Krankenkasse und damit der Rentenversicherung, wie lange du beschäftigt warst und wie viel du verdient hast – jedes Jahr als Jahresmeldung, dazu bei Beginn und Ende. Danach richtet sich deine Rente. Mit dem Versicherungsverlauf der Rentenversicherung vergleichen und aufbewahren.",
+          "<b>Woher:</b> aus Paperless, Dokumenttyp oder Titel „Meldebescheinigung Sozialversicherung“, „Jahresmeldung Sozialversicherung“ oder ähnlich. Neue erscheinen von selbst. Stehen mehrere Meldungen in einem Dokument (z. B. Abmeldung und Jahresmeldung), bekommt jede ihre Zeile.",
+          "<b>Doppelt abgelegt?</b> Dieselbe Meldung in mehreren Dokumenten steht nur einmal da, mit „2× abgelegt“. Aufgeklappt siehst du beide Dokumente.",
+          "<b>Entgelt</b> ist das gemeldete beitragspflichtige Entgelt in vollen Euro. Es kann vom Brutto der Abrechnungen abweichen (Beitragsbemessungsgrenze, beitragsfreie Teile) und zählt nicht in den Jahressummen.",
+          "<b>Korrigieren:</b> Ließ sich ein Scan nicht ganz lesen, steht die Zeile orange da. Antippen und „Korrigieren“ – leere Felder heißen „wie gelesen“.",
+        ])}`;
+    }
+
+    _svZeileHtml(m) {
+      const key = `sv:${m.id}`;
+      const auf = this._offen.has(key);
+      const luecke = (m.fehlt || []).length;
+      const docs = m.dokumente || [];
+      const jahr = (m.bis || m.von || "").slice(0, 4);
+      return `<div class="sv-z ${auf ? "auf" : ""}" data-aktion="auf|${esc(key)}" data-key="${esc(key)}">
+          <ha-icon icon="${luecke ? "mdi:alert-circle-outline" : "mdi:check-circle"}" style="color:${luecke ? ORANGE : GRUEN}" title="${luecke ? `nicht gelesen: ${esc(m.fehlt.join(", "))}` : "vollständig gelesen"}"></ha-icon>
+          <span class="b"><b>${esc([jahr, m.grund_name || "Meldung"].filter(Boolean).join(" · "))}</b>${docs.length > 1 ? ` <span class="marke">${docs.length}× abgelegt</span>` : ""}${docs.some((d) => d.hand) ? ` <span class="marke blau">✎</span>` : ""}
+            <div class="klein">${esc(m.name)} · ${esc(this._svZeitraum(m))}</div></span>
+          <span class="z">${ok(m.entgelt) ? eur(m.entgelt, m.entgelt % 1 ? 2 : 0) : "–"}</span></div>
+        ${auf ? this._svDetailsHtml(m, key) : ""}`;
+    }
+
+    _svDetailsHtml(m, key) {
+      const paar = (l, w) => (w ? `<div><span>${l}</span><span style="white-space:normal;text-align:right">${esc(w)}</span></div>` : "");
+      const docs = m.dokumente || [];
+      return `<div class="details" data-key="${esc(`${key}:d`)}">
+        ${(m.fehlt || []).length ? `<div style="color:${ORANGE}">${m.leer ? "Kein Text in Paperless." : `Nicht gelesen: ${esc(m.fehlt.join(", "))}.`} Bitte mit dem Dokument vergleichen und über „Korrigieren“ eintragen.</div>` : ""}
+        <div class="werte">${paar("Grund der Abgabe", m.grund ? `${m.grund} – ${m.grund_name}` : "")}${paar("Arbeitgeber", m.name)}${paar("Zeitraum", this._svZeitraum(m))}${paar("Gemeldetes Entgelt", ok(m.entgelt) ? eur(m.entgelt, m.entgelt % 1 ? 2 : 0) : "")}${paar("Einzugsstelle", m.kasse)}${paar("Datum der Meldung", m.gesendet ? datum(m.gesendet) : "")}</div>
+        ${docs.map((d) => this._svDokHtml(m, d)).join("")}
+        ${PebsVerbund.html(this, { herkunft: DOMAIN, id: key, bezuege: [...new Set(docs.map((d) => `paperless:${d.id}`))] })}</div>`;
+    }
+
+    _svDokHtml(m, d) {
+      const nr = `${d.id}:${d.nr}`;
+      const f = this._form?.art === "sv" && this._form.id === nr ? this._form.werte : null;
+      const gruende = Object.entries(this._d.sv_gruende || {});
+      const form = f ? `<div class="form" data-key="${esc(`svf:${nr}`)}"><h4><ha-icon icon="mdi:pencil-outline"></ha-icon>Meldung korrigieren</h4>
+          <div class="feld">
+            <label class="breit"><span>Grund der Abgabe</span><select data-f="grund"><option value="">– wie gelesen –</option>${gruende.map(([k, n]) => `<option value="${esc(k)}"${f.grund === k ? " selected" : ""}>${esc(k)} – ${esc(n)}</option>`).join("")}</select></label>
+            <label><span>Von</span><input type="date" data-f="von" value="${esc(f.von)}"></label>
+            <label><span>Bis</span><input type="date" data-f="bis" value="${esc(f.bis)}"></label>
+            <label><span>Gemeldetes Entgelt (€)</span><input data-f="entgelt" value="${esc(f.entgelt)}" inputmode="decimal" placeholder="z. B. 38.500,00"></label>
+          </div>
+          <div class="klein">Was du einträgst, gilt statt des Gelesenen. Leere Felder heißen „wie gelesen“.</div>
+          <div class="knoepfe"><button class="k haupt" data-aktion="svSpeichern|${d.id}|${d.nr}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
+            ${d.hand ? `<button class="k" data-aktion="svZurueck|${d.id}|${d.nr}"><ha-icon icon="mdi:restore"></ha-icon>Wie gelesen</button>` : ""}
+            <button class="k" data-aktion="formWeg"><ha-icon icon="mdi:close"></ha-icon>Abbrechen</button></div></div>`
+        : `<div class="knoepfe">${urlOk(d.url) ? `<button class="k" data-aktion="svPaperless|${d.id}"><ha-icon icon="mdi:open-in-new"></ha-icon>In Paperless</button>` : ""}<button class="k" data-aktion="svKorrigieren|${d.id}|${d.nr}"><ha-icon icon="mdi:pencil-outline"></ha-icon>Korrigieren</button></div>`;
+      return `<div class="dok" data-id="${esc(nr)}"><div class="dt"><ha-icon icon="mdi:file-document-outline" style="--mdc-icon-size:16px"></ha-icon>${esc(d.titel || `Dokument ${d.id}`)}</div>
+        <div class="klein">${d.datum ? `vom ${esc(datum(d.datum))} · ` : ""}Paperless ${d.id}</div>${form}</div>`;
+    }
+
+    _svFinden(id, nr) {
+      return (this._d.sv || []).find((m) => (m.dokumente || []).some((d) => String(d.id) === String(id) && (nr === undefined || String(d.nr) === String(nr))));
+    }
+
+    _a_svZeigen() {
+      PebsPosition.zeigen(this.shadowRoot.querySelector('[data-anker="sv"]'), { oben: true });
+    }
+
+    _a_svPaperless(id) {
+      const d = this._svFinden(id)?.dokumente.find((x) => String(x.id) === String(id));
+      if (d && urlOk(d.url)) window.open(d.url, "_blank", "noopener");
+    }
+
+    _a_svKorrigieren(id, nr) {
+      const m = this._svFinden(id, nr);
+      if (!m) return;
+      const werte = { grund: m.grund || "", von: m.von || "", bis: m.bis || "", entgelt: ok(m.entgelt) ? zahlF(m.entgelt) : "" };
+      this._form = { art: "sv", id: `${id}:${nr}`, werte, vorher: { ...werte } };
+      this._darstellen();
+    }
+
+    async _a_svSpeichern(id, nr, knopf) {
+      const f = this._form;
+      if (f?.art !== "sv" || f.id !== `${id}:${nr}`) return null;
+      const meldung = { nr: Number(nr) };
+      for (const k of Object.keys(f.vorher)) if (String(f.werte[k] ?? "").trim() !== f.vorher[k]) meldung[k] = String(f.werte[k] ?? "").trim();
+      if (Object.keys(meldung).length === 1) return this._a_formWeg();
+      if (meldung.entgelt && Number.isNaN(zahlLesen(meldung.entgelt))) return this._sp.speichern(knopf, async () => "Entgelt: bitte eine Zahl, z. B. 38.500.");
+      return this._svMerken(knopf, id, nr, meldung);
+    }
+
+    async _a_svZurueck(id, nr, knopf) {
+      return this._svMerken(knopf, id, nr, { nr: Number(nr), grund: "", von: "", bis: "", entgelt: "" });
+    }
+
+    // Nach dem Speichern kann die Zeile eine andere Kennung haben (gleiche Meldungen werden eine) – dann diese aufklappen
+    async _svMerken(knopf, id, nr, meldung) {
+      const r = await this._speichern(knopf, "korrektur", { paperless_id: Number(id), meldung }, () => { this._form = null; });
+      const m = this._svFinden(id, nr);
+      if (m && !this._offen.has(`sv:${m.id}`)) {
+        this._offen.add(`sv:${m.id}`);
+        this._darstellen();
+      }
+      return r;
+    }
+
     // ------------------------------------------------------------------ Einstellungen (Zahnrad)
     _einstHtml() {
       const e = this._d.einstellungen || {};
@@ -3330,7 +3460,7 @@
       const w = f || { nur_admins: e.nur_admins, konto: e.konto, claude_lesen: e.claude_lesen !== false, pruefen_ab: e.pruefen_ab || "", typen: (e.typen || []).join(", "), typen_lstb: (e.typen_lstb || []).join(", ") };
       const pl = this._d.paperless || {};
       const le = this._d.lesen || {};
-      const typen = (pl.typen || []).map((t) => `${t.name} (${t.anzahl}${t.art === "lstb" ? ", Bescheinigung" : ""})`).join(", ");
+      const typen = (pl.typen || []).map((t) => `${t.name} (${t.anzahl}${t.art === "lstb" ? ", Bescheinigung" : t.art === "sv" ? ", SV-Meldung" : ""})`).join(", ");
       const kt = this._d.konto || {};
       return `<div class="einst">
         <h4><ha-icon icon="mdi:cog-outline"></ha-icon>Einstellungen</h4>
@@ -3340,10 +3470,10 @@
         <div class="feld">
           <label><span>Fehlende Monate melden ab Jahr</span><input data-f="pruefen_ab" value="${esc(w.pruefen_ab)}" placeholder="leer = ab der ersten Abrechnung" inputmode="numeric" data-aktion="einstForm"></label>
           <label class="breit"><span>Weitere Dokumenttypen in Paperless, die Gehaltsabrechnungen sind (mit Komma)</span><input data-f="typen" value="${esc(w.typen)}" placeholder="z. B. Lohnzettel, Monatsabrechnung" data-aktion="einstForm"></label>
-          <label class="breit"><span>Weitere Dokumenttypen für Lohnsteuerbescheinigungen</span><input data-f="typen_lstb" value="${esc(w.typen_lstb)}" placeholder="z. B. Jahresmeldung" data-aktion="einstForm"></label>
+          <label class="breit"><span>Weitere Dokumenttypen für Lohnsteuerbescheinigungen</span><input data-f="typen_lstb" value="${esc(w.typen_lstb)}" placeholder="z. B. Jahresbescheinigung" data-aktion="einstForm"></label>
         </div>
         <div class="knoepfe"><button class="k haupt" data-aktion="einstSpeichern"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button></div>
-        <div class="klein" style="margin-top:6px">Gelesen werden: ${typen ? esc(typen) : "noch kein passender Dokumenttyp gefunden"} – dazu Dokumente ohne Typ, deren Titel nach Gehaltsabrechnung oder Lohnsteuerbescheinigung klingt.
+        <div class="klein" style="margin-top:6px">Gelesen werden: ${typen ? esc(typen) : "noch kein passender Dokumenttyp gefunden"} – dazu Dokumente ohne Typ, deren Titel nach Gehaltsabrechnung, Lohnsteuerbescheinigung oder Meldebescheinigung zur Sozialversicherung klingt.
           ${kt.aus ? "Kontoabgleich aus." : kt.da ? `Konto: ${kt.gutschriften || 0} Gutschriften gefunden, ${kt.zugeordnet || 0} passen genau.` : "peBs Kontoauszüge ist nicht da – ohne Kontoabgleich."}</div>
         <h4><ha-icon icon="mdi:office-building-outline"></ha-icon>Arbeitgeber</h4>
         ${(this._d.arbeitgeber || []).filter((a) => !a.unklar).map((a) => this._agEinstHtml(a)).join("")}
@@ -3407,6 +3537,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Meldungen zur Sozialversicherung (neu in 1.12):</b> Alle Meldebescheinigungen aus Paperless (Jahresmeldung, An- und Abmeldung) stehen ganz unten als eigene Liste über alle Jahre – mit Zeitraum, Arbeitgeber und gemeldetem Entgelt. „SV-Meldungen“ oben neben den Jahren springt hin. Antippen zeigt Einzugsstelle, Datum und das Dokument; Hochladen wie immer über den peBs Assistenten.",
         "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
         "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.11):</b> Ein aufgeklappter Monat zeigt zugeklappt, was die anderen peBs-Integrationen zu seiner Abrechnung und Gutschrift wissen – das Dokument im peBs Assistenten, die Buchung in peBs Kontoauszüge (mit Verwendungszweck und Hinweisen), Claude-Fragen und Aufgaben dazu; „Öffnen“ springt hin. Dieselbe Zeile steht im Assistenten unter „Zu entscheiden“ (z. B. „Gutschrift weicht ab“). Die Gehaltsabrechnungen geben dafür nur Kennungen weiter (Paperless, Buchung), keine Beträge.",
         "<b>Claude antworten (neu in 1.10):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.",

@@ -39,6 +39,13 @@ Vollständigkeit**, **Jahressummen**, **Abgleich mit dem Konto** und **Vergleich
 - **Lohnsteuerbescheinigung:** Zeile für Zeile gegen die Summe der Abrechnungen (3 ↔ Steuer-Brutto, 4–7 ↔ Lohnsteuer,
   Soli, Kirchensteuer, 23a/25/26/27 ↔ Arbeitnehmeranteile). Bis 1 € gilt als gleich. Lässt sich ein Scan nicht lesen,
   trägt man die Werte mit „Werte eintragen“ ein.
+- **Meldungen zur Sozialversicherung** (ab 1.12.0): alle Meldebescheinigungen (§ 28a SGB IV / § 25 DEÜV) als Liste über
+  alle Jahre, neueste zuerst – Grund der Abgabe (Jahresmeldung, An-/Abmeldung …), Zeitraum, Arbeitgeber, gemeldetes
+  Entgelt; aufgeklappt Einzugsstelle, Datum und Dokument. Mehrere Meldungen in einem Dokument bekommen je eine Zeile,
+  dieselbe Meldung in mehreren Dokumenten steht einmal da („2× abgelegt“). Nicht ganz Gelesenes ist orange und lässt
+  sich eintragen („Korrigieren“). „SV-Meldungen“ neben den Jahren springt zur Liste. Gefunden über Dokumenttyp oder
+  Titel mit „Meldebescheinigung“/„Jahresmeldung“ und „Sozialversicherung“/„SV“ (eine Meldebescheinigung vom
+  Einwohnermeldeamt zählt nicht). Versicherungsnummer, Geburtsdatum und Name werden nicht gelesen.
 - **Hinweise** oben: fehlende Abrechnungen und Punkte zu prüfen – mit Sprung in den peBs Assistenten.
 - **Deaktivieren** (ab 1.9.0) oben rechts am Arbeitgeber: für einen Arbeitgeber, bei dem du gerade nicht mehr
   arbeitest. Du wählst den letzten Monat dort (Vorschläge: letzte Abrechnung, letzte Gutschrift); danach wird nichts

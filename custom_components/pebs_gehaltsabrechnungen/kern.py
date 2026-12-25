@@ -44,6 +44,7 @@ from .const import (
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
     START_VERZOEGERUNG_S,
+    SV_GRUENDE,
     VERSION,
 )
 from .nach_start import async_call_later, async_track_time_interval
@@ -74,6 +75,9 @@ def _lesen_sync(meta: dict[str, Any], text: str, heute: Any) -> dict[str, Any]:
         r = lesen.lstb_lesen(text, meta["titel"], meta["datum"], heute)
         teil = {k: r[k] for k in ("werte", "jahr", "jahr_quelle", "von", "bis", "leer")}
         teil["pnr"], teil["pnr_ende"] = lesen.personalnummer(text)
+    elif meta["doc_art"] == "sv":  # Meldebescheinigung zur Sozialversicherung (ab 1.12.0)
+        teil = lesen.sv_lesen(text, heute)
+        teil["pnr"], teil["pnr_ende"] = lesen.personalnummer(text)
     else:
         r = lesen.abrechnung_lesen(text, meta["titel"], meta["datum"], heute)
         teil = {k: r[k] for k in ("werte", "jahr", "quelle", "monat", "monat_quelle", "art", "leer", "kandidaten", "pnr",
@@ -91,7 +95,8 @@ class Kern:
         self.sp: dict[str, Any] = logik.speicher_sauber({})
         self.erg: dict[str, Any] = {}
         self.konto: dict[str, Any] = {"da": False, "je_ag": {}}
-        self.paperless: dict[str, Any] = {"da": None, "typen": [], "abrechnungen": 0, "bescheinigungen": 0, "offen": 0}
+        self.paperless: dict[str, Any] = {"da": None, "typen": [], "abrechnungen": 0, "bescheinigungen": 0,
+                                          "meldebescheinigungen": 0, "offen": 0}
         self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "grund": ""}
         self._abmelden: list[Callable[[], None]] = []
         self._nachlauf: dict[str, Callable[[], None]] = {}
@@ -216,6 +221,7 @@ class Kern:
         self.paperless = {"da": True, "typen": r["typen"], "url": zugang["url"],
                           "abrechnungen": sum(1 for d in docs if d.get("doc_art") == "abrechnung"),
                           "bescheinigungen": sum(1 for d in docs if d.get("doc_art") == "lstb"),
+                          "meldebescheinigungen": sum(1 for d in docs if d.get("doc_art") == "sv"),
                           "offen": max(0, len(neu) - NEU_LESEN_JE_LAUF)}
 
     async def _konto_lesen(self) -> None:
@@ -345,12 +351,14 @@ class Kern:
         e = self.erg
         return {
             "version": VERSION, "heute": dt_util.now().date().isoformat(), "stand": self.stand,
-            "paperless": {k: self.paperless.get(k) for k in ("da", "typen", "abrechnungen", "bescheinigungen", "offen")},
+            "paperless": {k: self.paperless.get(k) for k in ("da", "typen", "abrechnungen", "bescheinigungen",
+                                                            "meldebescheinigungen", "offen")},
             "konto": {**(e.get("konto") or {}), "aus": not self.sp["einstellungen"]["konto"]},
             "einstellungen": self.sp["einstellungen"], "nachfrist": NACHFRIST_TAGE,
             "arbeitgeber": e.get("arbeitgeber") or [], "zeilen": e.get("zeilen") or [], "summen": e.get("summen") or {},
             "gesamt": e.get("gesamt") or {}, "jahre": e.get("jahre") or [], "ohne_monat": e.get("ohne_monat") or [],
-            "lstb": e.get("lstb") or [], "hinweise": e.get("hinweise") or [], "offen": e.get("offen") or {},
+            "lstb": e.get("lstb") or [], "sv": e.get("sv") or [], "sv_gruende": SV_GRUENDE,
+            "hinweise": e.get("hinweise") or [], "offen": e.get("offen") or {},
             "fremde": e.get("fremde") or [], "bank_zugeordnet": e.get("bank_zugeordnet", 0),
             "felder": [{"key": f, "name": FELD_NAMEN[f]} for f in FELDER], "arten": ART_NAMEN, "lstb_namen": LSTB_NAMEN,
             "assistent": self.hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"),
@@ -420,7 +428,7 @@ class Kern:
         dg = logik.diagnose(self._dokumente(), self.erg)
         dg.update(version=VERSION, stand=self.stand.get("zeit"), fehler=self.stand.get("fehler"),
                   paperless={k: self.paperless.get(k) for k in ("da", "typen", "abrechnungen", "bescheinigungen",
-                                                                 "offen")},
+                                                                 "meldebescheinigungen", "offen")},
                   einstellungen={k: v for k, v in self.sp["einstellungen"].items()},
                   korrekturen=len(self.sp["korrekturen"]))
         wahl = d.get("layout")

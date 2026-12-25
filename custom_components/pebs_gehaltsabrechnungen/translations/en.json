@@ -58,6 +58,10 @@
           "name": "Year",
           "description": "Year of a wage tax certificate."
         },
+        "meldung": {
+          "name": "Social security report",
+          "description": "Values of one report on a social security certificate: nr (0 = first in the document), grund (code, e.g. 50), von, bis (YYYY-MM-DD), entgelt. Empty = as read."
+        },
         "zuruecksetzen": {
           "name": "Reset",
           "description": "Remove all corrections of this document."

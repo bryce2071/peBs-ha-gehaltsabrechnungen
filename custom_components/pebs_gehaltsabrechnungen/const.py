@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.11.3"
+VERSION = "1.12.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -65,7 +65,7 @@ TYPEN_ABRECHNUNG_GENAU = ("gehalt", "lohn", "gehälter", "gehaelter", "lohn & ge
                           "besoldung", "entgelt", "verdienst")
 # Titelsuche zusätzlich zu den Dokumenttypen (für Dokumente ohne oder mit anderem Typ)
 TITEL_SUCHE = ("Gehaltsabrechnung", "Lohnabrechnung", "Entgeltabrechnung", "Verdienstabrechnung",
-               "Lohnsteuerbescheinigung")
+               "Lohnsteuerbescheinigung", "Meldebescheinigung", "Jahresmeldung", "Meldung zur Sozialversicherung")
 
 # Prüfen
 NACHFRIST_TAGE = 20  # so lange nach Monatsende gilt eine fehlende Abrechnung als „kommt noch“
@@ -91,6 +91,20 @@ LSTB_NAMEN = {
     "kirchensteuer": "6./7. Kirchensteuer", "rv": "23. Rentenversicherung (Arbeitnehmeranteil)",
     "kv": "25. Krankenversicherung", "pv": "26. Pflegeversicherung", "av": "27. Arbeitslosenversicherung",
 }
+
+# Meldebescheinigungen zur Sozialversicherung (ab 1.12.0): Grund der Abgabe (Schlüssel nach DEÜV)
+SV_GRUENDE = {
+    "10": "Anmeldung – Beginn der Beschäftigung", "11": "Anmeldung – Wechsel der Krankenkasse",
+    "12": "Anmeldung – Wechsel der Beitragsgruppe", "13": "Anmeldung – sonstige Gründe",
+    "30": "Abmeldung – Ende der Beschäftigung", "31": "Abmeldung – Wechsel der Krankenkasse",
+    "32": "Abmeldung – Wechsel der Beitragsgruppe", "33": "Abmeldung – sonstige Gründe",
+    "34": "Abmeldung – Unterbrechung über einen Monat", "35": "Abmeldung – Arbeitskampf",
+    "36": "Abmeldung – Wechsel des Abrechnungssystems", "40": "An- und Abmeldung zugleich",
+    "49": "Abmeldung – Tod", "50": "Jahresmeldung", "51": "Unterbrechung – Entgeltersatz (z. B. Krankengeld)",
+    "52": "Unterbrechung – Elternzeit", "53": "Unterbrechung – Dienst", "54": "Einmalzahlung (Sondermeldung)",
+    "57": "Gesonderte Meldung (Rentenantrag)", "92": "Jahresmeldung zur Unfallversicherung",
+}
+MAX_MELDUNGEN = 12  # so viele Meldungen höchstens je Dokument
 
 ARTEN = ("regulaer", "sonder", "korrektur", "ignorieren")
 ART_NAMEN = {"regulaer": "Monatsabrechnung", "sonder": "Sonderzahlung (zählt zusätzlich)",
