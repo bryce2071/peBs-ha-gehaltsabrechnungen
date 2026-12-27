@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.15.0";
+  const VERSION = "1.16.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -1045,6 +1045,16 @@
       .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
     }
   `;
+
+  // ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+  // Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+  // zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+  const pebsStand = (zeit) => {
+    const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+    if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+    const z = (n) => String(n).padStart(2, "0");
+    return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+  };
   // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
   // ------------------------------------------------------------------ Suchfeld bleibt beim Tippen stehen
@@ -2989,7 +2999,7 @@
       const pl = this._d.paperless || {};
       PebsFeld.einsetzen(root, `<style>${STIL}</style><ha-card>
         <div class="kopf"><ha-icon icon="mdi:cash-check"></ha-icon><div class="t">${esc(this._c.titel)}
-          <div class="stand">${st.zeit ? `Stand ${esc(zeit(st.zeit))}` : "noch nicht gelesen"}${ok(pl.abrechnungen) ? ` · ${pl.abrechnungen} Abrechnungen` : ""}${st.laeuft ? " · wird gelesen …" : ""}</div></div>
+          <div class="stand">${st.zeit ? pebsStand(st.zeit) : "noch nicht gelesen"}${ok(pl.abrechnungen) ? ` · ${pl.abrechnungen} Abrechnungen` : ""}${st.laeuft ? " · wird gelesen …" : ""}</div></div>
           ${this._assistentDa() ? `<button class="rund" data-aktion="hochladen" title="Gehaltsabrechnung hochladen (im peBs Assistenten)" aria-label="Hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon></button>` : ""}
           <button class="rund" data-aktion="aktualisieren" data-pebs-ak="${st.laeuft ? "laeuft" : ""}" data-pebs-ak-text="Wird gelesen …|Gelesen|Nicht gelesen" title="Paperless und Kontoauszüge jetzt neu lesen" aria-label="Aktualisieren"><ha-icon icon="mdi:refresh"></ha-icon></button>
           <button class="rund ${this._einst ? "an" : ""}" data-aktion="einst" title="Einstellungen" aria-label="Einstellungen"><ha-icon icon="mdi:cog-outline"></ha-icon></button>
@@ -3655,6 +3665,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Zuletzt aktualisiert (neu in 1.16):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
         "<b>Im peBs Assistenten korrigieren</b> (neu in 1.15): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Keine Gehaltsunterlage“ lässt ein Dokument hier nicht mehr zählen. Rückgängig geht an derselben Stelle.",
         "<b>Im peBs Assistenten sichtbar (neu in 1.14):</b> Klappst du dort ein Dokument auf, steht unter „Verarbeitet und weitergeleitet an“, in welcher Liste es hier liegt – Gehaltsabrechnungen mit Monat, Lohnsteuerbescheinigungen mit Jahr oder Meldungen zur Sozialversicherung. „Öffnen“ springt zur Zeile. Beträge und Arbeitgeber gibt diese Integration dafür nicht weiter.",
         "<b>Lohnsteuerbescheinigungen als Liste (neu in 1.13):</b> Alle Lohnsteuerbescheinigungen (früher Lohnsteuerkarte) stehen unten über alle Jahre in einer eigenen Liste, mit Bruttoarbeitslohn und Lohnsteuer. „Lohnsteuer“ oben neben den Jahren springt hin. Antippen zeigt alle Zeilen und das Dokument.",
