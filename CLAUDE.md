@@ -9,13 +9,14 @@
   - `custom_components/pebs_gehaltsabrechnungen/frontend/pebs-gehaltsabrechnungen-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release zeigt (`git ls-remote --tags origin`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+- In Home Assistant installieren: warten, bis GitHub das Release zeigt (`git ls-remote --tags origin`), dann im Marketplace `update_information` und `download` für dieses Repo (Kennung 1500650622), danach Home Assistant neu starten.
+- Beim Nutzer eingerichtet (17.12.2026): Dashboard „Finanzen“ (`dashboard-finanzen`), Tab „Gehalt“ (Pfad `gehalt`, Panel, nach „Kosten“). Wo die Karte gerade liegt, sagt der Websocket `pebs_gehaltsabrechnungen/ort`.
 - Neue Funktionen in der Karte immer auch in den zugeklappten Erklärungen beschreiben („Wichtig zu wissen“, „Was wird verglichen?“, „Was bedeuten die Einstellungen?“).
 
 ## Datenschutz (Gehaltsdaten!)
 
 - Das Repo ist öffentlich: keine echten Namen, Arbeitgeber, Beträge, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits – auch nicht „anonymisiert“ nachgebaut. Beispiele in `tests/beispiele.py` und `tests/conftest.py` sind frei erfunden (Musterfirma, Musterstadt).
-- Echte Abrechnungen nur in Home Assistant prüfen und dabei nur Zählwerte ansehen: Dienst `pebs_gehaltsabrechnungen.diagnose` (Anzahlen). Passt das Auslesen nicht, mit `layout` den Aufbau ansehen – Ziffern als 9, unbekannte Wörter als x, ohne IBAN (`lesen.maskiert`). Keine Beträge, Namen oder Texte in den Chat übernehmen.
+- Echte Abrechnungen nur in Home Assistant prüfen und dabei nur Zählwerte ansehen: Dienst `pebs_gehaltsabrechnungen.diagnose` (Anzahlen). Passt das Auslesen nicht, mit `layout` den Aufbau ansehen (`neueste`, `wenigste`, `alle` – mit `lstb: true` die Bescheinigungen – oder eine Paperless-Kennung) – Ziffern als 9, unbekannte Wörter als x, ohne IBAN (`lesen.maskiert`). Keine Beträge, Namen oder Texte in den Chat übernehmen.
 - Die Integration liest nur (Paperless über den Zugang der Paperless-ngx-Integration, Konto über `pebs_kontoauszuege.buchungen`) und speichert keine Zugangsdaten. Gelöscht wird nur über den peBs Assistenten (`pebs_assistent.ueberall_loeschen`, ab 1.7.0) – auf Knopfdruck nach einer Rückfrage, mit dem Kontext des Benutzers. „Nur Administratoren“ (Standard) sperrt alle Dienste für andere Benutzer (`__init__._erlaubt`); der Sensor zeigt keine Beträge.
 
 ## Aufbau
@@ -41,7 +42,7 @@
     Bescheinigung; Entscheidung `d:<id>:arbeitgeber` mit Aktionen `ag=<key>` (setzt die Korrektur `arbeitgeber`).
   - Ab 1.3.1 (`LESER_VERSION` 4): `_MON_JAHR_NAME` (Jahr vor dem Monatsnamen, „2025_Mai“), `_MON_NAME` auch mit „_“;
     im Titel zählt jeder Treffer (`finditer`), nicht nur der erste („_Mai_4711_“ ist kein Jahr).
-  - `logik.py` – `auswerten` (Arbeitgeber: `_bank_zuordnen` – Absender der genau passenden Gutschrift, `_arbeitgeber_festlegen` – von Hand, Korrespondent oder bei `ALLGEMEIN` der Absender; Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
+  - `logik.py` – `auswerten` (Arbeitgeber: `_bank_zuordnen` – Absender der genau passenden Gutschrift, `_arbeitgeber_festlegen` – von Hand, Korrespondent oder bei `ALLGEMEIN` der Absender; Korrekturen von Hand über `_wirksam`, je Monat `_monat_zaehlen`, Konto `_konto_abgleichen` mit gelerntem Abstand, Zeitraum und Status je Monat, Jahressummen, `_lstb_vergleich`, `_jahreswerte_pruefen`, Entscheidungen `_offene`, `fremde` = Gehaltsabsender ohne Abrechnung), `entscheiden`, `korrektur_setzen`, `arbeitgeber_setzen`, `einstellungen_setzen`, `speicher_sauber`, `diagnose`.
   - Ab 1.4.0 – Claude liest Scans: `braucht_lesen` (wirksames Dokument), `lesen_anfragen` (Ergebnis `lesen_anfragen` in
     `auswerten`; Status „neu“ = Knopf, sonst nur mit `einstellungen.claude_lesen` und nie zweimal), `lesen_felder`
     (Abrechnung: monat + `FELDER`; Bescheinigung: jahr + `LSTB_FELDER`), `HINWEIS_ABRECHNUNG`/`HINWEIS_LSTB` (gehen als
