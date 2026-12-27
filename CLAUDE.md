@@ -206,3 +206,13 @@
   Karte nicht mitzählt.
 - Hier: keine Reiter – Zahl an der Jahres-Auswahl (`gehalt:jahr:<Arbeitgeber>:<Jahr>`, nur Kennungen, keine Gehaltsdaten), die Listen „Lohnsteuerbescheinigungen“ (`gehalt:lstb`) und „Meldebescheinigungen“ (`gehalt:sv`) tragen sie am Knopf „Claude fragen“ (peBs Menü-Zahlen). `set hass` zeichnet bei `claudeNeu` neu. Hilfe: Punkt in „Wichtig zu wissen“.
 - Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
+
+## Veröffentlichung: Lizenz, Haftungsausschluss, keine echten Daten
+
+Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgelegt):
+
+- Lizenz MIT (Datei `LICENSE`). Die README endet mit dem Abschnitt „Haftungsausschluss“ (privates Hobbyprojekt,
+  kostenlos und ohne Gewähr, Nutzung auf eigene Gefahr, darunter eine englische Zeile) – beim Überarbeiten der
+  README stehen lassen.
+- Tests, Beispiele und Kommentare nur mit erfundenen Namen und Orten (z. B. „Musterstadt“): keine echten Namen,
+  Adressen, Koordinaten, Kennzeichen, Vertrags- oder Versichertennummern, Zugangsdaten oder Messwerte.

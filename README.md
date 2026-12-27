@@ -179,3 +179,15 @@ peBs Kontoauszüge (Kontoabgleich).
 Neu gelesen wird stündlich, kurz nach einer neuen Auswertung im Assistenten und nach neuen Buchungen in peBs
 Kontoauszüge; je Lauf höchstens 60 neue Dokumente (der Rest gleich danach). Was Claude gelesen hat, holt die
 Integration ab, sobald der Assistent das Ereignis `pebs_assistent_werte_gelesen` meldet (und bei jedem Lauf).
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt. Keine Steuer- oder Rechtsberatung – maßgeblich sind die Abrechnungen und
+Bescheinigungen selbst.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*
