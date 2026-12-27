@@ -406,6 +406,11 @@ class Kern:
             return await self._diagnose(d)
         if name == "verbund_dokumente":  # ab 1.14.0: „Verarbeitet und weitergeleitet an“ im peBs Assistenten
             return {"ok": True, "name": NAME, "karte": KARTE_TYP, "treffer": logik.dokument_orte(self.erg, d.get("bezuege"))}
+        if name == "verbund_korrektur":  # ab 1.15.0: im peBs Assistenten zurücknehmen bzw. wieder zählen
+            erg, geaendert = logik.dokument_korrektur(self.sp, self.erg, d, zeit)
+            if geaendert:
+                await self._nach_aenderung()
+            return {"name": NAME, **erg}
         if name == "assistent_offen":
             gruppen = copy.deepcopy(self.erg.get("entscheidungen") or [])
             if not d.get("mit_verworfen"):

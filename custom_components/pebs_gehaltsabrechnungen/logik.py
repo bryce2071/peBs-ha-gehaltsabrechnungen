@@ -779,6 +779,8 @@ def sv_liste(docs: list[dict[str, Any]], arbeitgeber: list[dict[str, Any]], sp: 
     (gleicher Arbeitgeber, Grund, Zeitraum und Entgelt) steht einmal da, mit allen Dokumenten."""
     aus: dict[tuple[Any, ...], dict[str, Any]] = {}
     for d in sorted(docs, key=lambda d: (str(d.get("datum") or ""), int(d["id"]))):
+        if (sp["korrekturen"].get(str(d["id"])) or {}).get("art") == "ignorieren":
+            continue  # im peBs Assistenten zurückgenommen (ab 1.15.0)
         hand = (sp["korrekturen"].get(str(d["id"])) or {}).get("meldungen") or {}
         for nr, gelesen in enumerate(d.get("meldungen") or [{}]):  # nichts gelesen: eine leere Zeile zum Eintragen
             m = {**gelesen, **(hand.get(str(nr)) or {})}
@@ -871,6 +873,35 @@ def dokument_orte(erg: dict[str, Any], bezuege: Any) -> list[dict[str, Any]]:
             dazu(d.get("id"), "sv", " · ".join(x for x in ("Meldungen zur Sozialversicherung", jahr,
                                                            m.get("grund_name")) if x), f"sv-{m['id']}")
     return aus
+
+
+LESEN_HINWEIS = ("Es ist eine Gehalts- bzw. Lohnabrechnung, eine Lohnsteuerbescheinigung oder eine Meldung zur "
+                 "Sozialversicherung. Setz paperless.dokumenttyp auf den vorhandenen dazu passenden Typ (daran erkennt "
+                 "peBs Gehaltsabrechnungen das Dokument), wenn es keinen gibt „Gehaltsabrechnung“ bzw. "
+                 "„Lohnsteuerbescheinigung“ bzw. „Meldebescheinigung zur Sozialversicherung“.")
+
+
+def dokument_korrektur(sp: dict[str, Any], erg: dict[str, Any], d: dict[str, Any], zeit: str) -> tuple[dict[str, Any], bool]:
+    """Ab 1.15.0, Dienst ``verbund_korrektur`` (Vertrag in docs/verbund.md des peBs Assistenten): stand, weg (zählt hier
+    nicht), zurueck – für genau ein Paperless-Dokument → (Antwort, geändert)."""
+    pid = str(d.get("paperless_id") or "")
+    aktion = str(d.get("aktion") or "stand")
+    k = sp["korrekturen"].get(pid) or {}
+    weg = k.get("art") == "ignorieren"
+    da = bool(pid) and (weg or bool(dokument_orte(erg, [f"paperless:{pid}"])))
+    if aktion == "stand":
+        return {"ok": True, "annehmen": "lesen", "lesen_hinweis": LESEN_HINWEIS, "posten": [{
+            "id": pid, "titel": "Gehaltsunterlage", "weg": weg, "text": "zählt nicht mit" if weg else "",
+            "weg_text": "Keine Gehaltsunterlage"}] if da else []}, False
+    if not da:
+        return {"ok": False, "fehler": "Dieses Dokument kennt peBs Gehaltsabrechnungen nicht."}, False
+    if aktion not in ("weg", "zurueck"):
+        return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}, False
+    r = korrektur_setzen(sp, {"paperless_id": pid, "art": "ignorieren" if aktion == "weg" else ""}, zeit)
+    if r.get("ok"):
+        r["text"] = "Zählt in den Gehaltsabrechnungen nicht mehr." if aktion == "weg" else \
+            "Zählt in den Gehaltsabrechnungen wieder."
+    return r, bool(r.get("ok"))
 
 
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:

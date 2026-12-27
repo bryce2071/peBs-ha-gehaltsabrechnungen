@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_gehaltsabrechnungen"
 NAME = "peBs Gehaltsabrechnungen"
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 REPO = "https://github.com/bryce2071/peBs-ha-gehaltsabrechnungen"
 
 SPEICHER_VERSION = 1
@@ -128,5 +128,6 @@ DIENSTE = (
     "assistent_offen",
     "assistent_entscheiden",
     "verbund_dokumente",
+    "verbund_korrektur",
 )
 NUR_ANTWORT = ("daten", "diagnose", "assistent_offen", "verbund_dokumente")

@@ -145,3 +145,9 @@
   `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
   prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
   angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf.
+
+## Korrigieren aus dem peBs Assistenten (ab 1.15.0)
+
+- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-Assistent, Punkt 9; `aktion` stand | weg | zurueck |
+  aendern | annehmen, `paperless_id`/`dokument`, `id`, `wert`). „Keine Gehaltsunterlage“ lässt ein Dokument hier nicht mehr zählen. Code: `logik.dokument_korrektur`: Korrektur `art: ignorieren` (auch für Meldungen zur Sozialversicherung); `LESEN_HINWEIS` lässt Claude den Dokumenttyp setzen, wenn der Nutzer ein Dokument hierher gibt.
+  Die Karte des Assistenten zeigt die Knöpfe unter „Verarbeitet und weitergeleitet an“ – ändern sich Felder, dort mitziehen.

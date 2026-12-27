@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.14.0";
+  const VERSION = "1.15.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -3655,6 +3655,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Im peBs Assistenten korrigieren</b> (neu in 1.15): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Keine Gehaltsunterlage“ lässt ein Dokument hier nicht mehr zählen. Rückgängig geht an derselben Stelle.",
         "<b>Im peBs Assistenten sichtbar (neu in 1.14):</b> Klappst du dort ein Dokument auf, steht unter „Verarbeitet und weitergeleitet an“, in welcher Liste es hier liegt – Gehaltsabrechnungen mit Monat, Lohnsteuerbescheinigungen mit Jahr oder Meldungen zur Sozialversicherung. „Öffnen“ springt zur Zeile. Beträge und Arbeitgeber gibt diese Integration dafür nicht weiter.",
         "<b>Lohnsteuerbescheinigungen als Liste (neu in 1.13):</b> Alle Lohnsteuerbescheinigungen (früher Lohnsteuerkarte) stehen unten über alle Jahre in einer eigenen Liste, mit Bruttoarbeitslohn und Lohnsteuer. „Lohnsteuer“ oben neben den Jahren springt hin. Antippen zeigt alle Zeilen und das Dokument.",
         "<b>Meldungen zur Sozialversicherung (neu in 1.12):</b> Alle Meldebescheinigungen aus Paperless (Jahresmeldung, An- und Abmeldung) stehen darunter als eigene Liste über alle Jahre – mit Zeitraum, Arbeitgeber und gemeldetem Entgelt. „SV-Meldungen“ oben neben den Jahren springt hin. Antippen zeigt Einzugsstelle, Datum und das Dokument; Hochladen wie immer über den peBs Assistenten.",

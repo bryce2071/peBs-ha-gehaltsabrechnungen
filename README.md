@@ -167,6 +167,7 @@ peBs Kontoauszüge (Kontoabgleich).
 | Dienst | Zweck |
 |---|---|
 | `pebs_gehaltsabrechnungen.daten` | alles für die Karte (nur Antwort) |
+| `pebs_gehaltsabrechnungen.verbund_korrektur` | ab 1.15.0: Dokument aus dem peBs Assistenten heraus zurücknehmen, ändern oder wieder zählen |
 | `pebs_gehaltsabrechnungen.aktualisieren` | Paperless und Kontoauszüge neu lesen |
 | `pebs_gehaltsabrechnungen.korrektur` | Monat, Art (`regulaer`, `sonder`, `korrektur`, `ignorieren`), Beträge oder Arbeitgeber eines Dokuments von Hand; `zuruecksetzen` |
 | `pebs_gehaltsabrechnungen.arbeitgeber` | Name, Person, Beginn, Ende, Suchwort, Zahltag (`ende`/`voraus`), Zusammenfassen, Ausblenden, Monat ohne Abrechnung; ab 1.9.0 `deaktivieren` (letzter Monat), `wieder_ab` (Monat – die Zeit seit dem Ende wird Pause), `pause_von`/`pause_bis`, `pause_weg` |
