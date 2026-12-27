@@ -8,12 +8,12 @@
  * Alle Daten kommen von der Integration „peBs Gehaltsabrechnungen“ (Dienst pebs_gehaltsabrechnungen.daten): Sie liest
  * Gehaltsabrechnungen, Lohnsteuer- und Meldebescheinigungen (Sozialversicherung) aus Paperless und die Gutschriften aus peBs Kontoauszüge.
  * Hochgeladen wird über den peBs Assistenten (window.pebsAssistent.oeffnen), fehlende und unklare Abrechnungen
- * entscheidet man dort unter „Zu entscheiden“. Sprung hierher: ?pebs_gehalt=<Jahr> bzw. ?pebs_gehalt=<JJJJ-MM>.
+ * entscheidet man dort unter „Zu entscheiden“. Sprung hierher: ?pebs_gehalt=<Jahr>, <JJJJ-MM>, lstb-<Paperless-Nr.> oder sv-<Meldung>.
  * Quelle: peBs (MIT-Lizenz)
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.13.1";
+  const VERSION = "1.14.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -2898,11 +2898,18 @@
 
     // Sprung aus anderen Karten: ?pebs_gehalt=2026 oder ?pebs_gehalt=2026-03
     _sprungLesen(zeichnen = true) {
-      const wert = (new URLSearchParams(location.search).get(PARAM) || "").trim().slice(0, 7);
+      const roh = (new URLSearchParams(location.search).get(PARAM) || "").trim();
+      const liste = roh.match(/^(lstb|sv)-([\w:]{1,30})$/); // ab 1.14.0: Zeile in den Lohnsteuerbescheinigungen bzw. SV-Meldungen
+      const wert = liste ? roh : roh.slice(0, 7);
       const schluessel = wert ? location.pathname + location.search : "";
       if (!schluessel || schluessel === this._sprungZuletzt || !this._d) return;
       this._sprungZuletzt = schluessel;
-      if (/^\d{4}(-\d{2})?$/.test(wert)) {
+      if (liste) {
+        const key = `${liste[1] === "lstb" ? "lb" : "sv"}:${liste[2]}`;
+        this._offen.add(key);
+        this._scrollZu = key;
+        this._scrollOben = true;
+      } else if (/^\d{4}(-\d{2})?$/.test(wert)) {
         this._jahr = wert.slice(0, 4);
         if (wert.length === 7) {
           for (const z of this._d.zeilen || []) if (z.monat === wert) this._offen.add(`z:${z.ag}:${z.monat}`);
@@ -2998,7 +3005,7 @@
         }
       }
       if (this._scrollZu) {
-        const ziel = root.querySelector(`[data-anker="${CSS.escape(this._scrollZu)}"]`);
+        const ziel = root.querySelector(`[data-anker="${CSS.escape(this._scrollZu)}"], .sv-z[data-key="${CSS.escape(this._scrollZu)}"]`);
         const oben = !!this._scrollOben;
         this._scrollZu = "";
         this._scrollOben = false;
@@ -3648,6 +3655,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Im peBs Assistenten sichtbar (neu in 1.14):</b> Klappst du dort ein Dokument auf, steht unter „Verarbeitet und weitergeleitet an“, in welcher Liste es hier liegt – Gehaltsabrechnungen mit Monat, Lohnsteuerbescheinigungen mit Jahr oder Meldungen zur Sozialversicherung. „Öffnen“ springt zur Zeile. Beträge und Arbeitgeber gibt diese Integration dafür nicht weiter.",
         "<b>Lohnsteuerbescheinigungen als Liste (neu in 1.13):</b> Alle Lohnsteuerbescheinigungen (früher Lohnsteuerkarte) stehen unten über alle Jahre in einer eigenen Liste, mit Bruttoarbeitslohn und Lohnsteuer. „Lohnsteuer“ oben neben den Jahren springt hin. Antippen zeigt alle Zeilen und das Dokument.",
         "<b>Meldungen zur Sozialversicherung (neu in 1.12):</b> Alle Meldebescheinigungen aus Paperless (Jahresmeldung, An- und Abmeldung) stehen darunter als eigene Liste über alle Jahre – mit Zeitraum, Arbeitgeber und gemeldetem Entgelt. „SV-Meldungen“ oben neben den Jahren springt hin. Antippen zeigt Einzugsstelle, Datum und das Dokument; Hochladen wie immer über den peBs Assistenten.",
         "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",

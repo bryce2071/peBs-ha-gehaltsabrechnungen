@@ -186,6 +186,16 @@
         }
       }
     },
+    "verbund_dokumente": {
+      "name": "Network: documents",
+      "description": "For peBs Assistent (“processed and forwarded to”): the section a document is in here – no amounts or contents.",
+      "fields": {
+        "bezuege": {
+          "name": "References",
+          "description": "List, e.g. paperless:123"
+        }
+      }
+    },
     "assistent_offen": {
       "name": "For the assistant: open",
       "description": "Missing payslips and unclear items for “Zu entscheiden” in peBs Assistent.",

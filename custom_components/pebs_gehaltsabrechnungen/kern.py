@@ -404,6 +404,8 @@ class Kern:
             return erg
         if name == "diagnose":
             return await self._diagnose(d)
+        if name == "verbund_dokumente":  # ab 1.14.0: „Verarbeitet und weitergeleitet an“ im peBs Assistenten
+            return {"ok": True, "name": NAME, "karte": KARTE_TYP, "treffer": logik.dokument_orte(self.erg, d.get("bezuege"))}
         if name == "assistent_offen":
             gruppen = copy.deepcopy(self.erg.get("entscheidungen") or [])
             if not d.get("mit_verworfen"):

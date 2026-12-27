@@ -172,6 +172,7 @@ peBs Kontoauszüge (Kontoabgleich).
 | `pebs_gehaltsabrechnungen.arbeitgeber` | Name, Person, Beginn, Ende, Suchwort, Zahltag (`ende`/`voraus`), Zusammenfassen, Ausblenden, Monat ohne Abrechnung; ab 1.9.0 `deaktivieren` (letzter Monat), `wieder_ab` (Monat – die Zeit seit dem Ende wird Pause), `pause_von`/`pause_bis`, `pause_weg` |
 | `pebs_gehaltsabrechnungen.einstellungen` | `nur_admins`, `konto`, `typen`, `typen_lstb`, `pruefen_ab`, `claude_lesen` |
 | `pebs_gehaltsabrechnungen.diagnose` | nur Anzahlen; `layout` (`neueste`, `wenigste` oder Paperless-Kennung) zeigt den Aufbau ohne Inhalt |
+| `pebs_gehaltsabrechnungen.verbund_dokumente` | ab 1.14.0 für „Verarbeitet und weitergeleitet an“ im peBs Assistenten: Bereich je Dokument, keine Beträge (nur Antwort) |
 | `pebs_gehaltsabrechnungen.assistent_offen` / `assistent_entscheiden` | „Zu entscheiden“ im peBs Assistenten |
 
 Neu gelesen wird stündlich, kurz nach einer neuen Auswertung im Assistenten und nach neuen Buchungen in peBs

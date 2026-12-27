@@ -135,6 +135,10 @@
   (gleich in allen peBs-Karten, nach „Weitergeben“), Zeile am Ende von `_detailsHtml` (id `z:<ag>:<monat>`). Hilfe
   „Wichtig zu wissen“. Tests in `tests/test_logik.py` (`test_konto_passt_weicht_ab_und_gutschrift_ohne_abrechnung`).
 
+- Ab 1.14.0 Dienst `verbund_dokumente` (`logik.dokument_orte`): für „Verarbeitet und weitergeleitet an“ im peBs
+  Assistenten (ab 1.85.0) nur Bereich mit Monat bzw. Jahr – keine Beträge, keine Arbeitgeber. Sprung `?pebs_gehalt=` kennt
+  dazu `lstb-<Paperless-Nr.>` und `sv-<Meldung>` (`_sprungLesen`). Test: `tests/test_verbund_dokumente.py`.
+
 ## Zeitgeber erst nach dem Start (ab 1.11.3, gemeinsamer Baustein)
 
 - `nach_start.py` ist in allen peBs-Integrationen gleich (Änderungen überall mitziehen): `async_call_later` und

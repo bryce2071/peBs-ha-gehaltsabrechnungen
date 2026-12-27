@@ -186,6 +186,16 @@
         }
       }
     },
+    "verbund_dokumente": {
+      "name": "Verbund: Dokumente",
+      "description": "Für den peBs Assistenten („Verarbeitet und weitergeleitet an“): in welchem Bereich ein Dokument hier liegt – ohne Beträge oder Inhalte.",
+      "fields": {
+        "bezuege": {
+          "name": "Bezüge",
+          "description": "Liste, z. B. paperless:123"
+        }
+      }
+    },
     "assistent_offen": {
       "name": "Für den Assistenten: offen",
       "description": "Fehlende Abrechnungen und Unklares für „Zu entscheiden“ im peBs Assistent.",

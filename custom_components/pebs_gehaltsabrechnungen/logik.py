@@ -29,6 +29,7 @@ from typing import Any
 from .const import (
     ARTEN,
     ENDE_NACH_MONATEN,
+    KARTE_TYP,
     FELD_NAMEN,
     FELDER,
     LSTB_AB_TAG,
@@ -840,6 +841,36 @@ def _zeile_bezuege(docs: list[dict[str, Any]], konto_info: dict[str, Any] | None
     bez += [f"buchung:{d['konto']['id']}" for d in docs if isinstance(d.get("konto"), dict) and d["konto"].get("id")]
     bez += [f"buchung:{b['id']}" for b in (konto_info or {}).get("buchungen") or [] if b.get("id")]
     return list(dict.fromkeys(bez))[:12]
+
+
+def dokument_orte(erg: dict[str, Any], bezuege: Any) -> list[dict[str, Any]]:
+    """Ab 1.14.0 (peBs-Verbund, Dienst ``verbund_dokumente``): in welcher Liste ein Dokument hier steht – nur Bereich und
+    Monat bzw. Jahr, keine Beträge und keine Arbeitgeber."""
+    gesucht = {str(b).partition(":")[2]: str(b) for b in (bezuege if isinstance(bezuege, list) else [])
+               if str(b).startswith("paperless:")}
+    aus: list[dict[str, Any]] = []
+
+    def dazu(pid: Any, art: str, titel: str, sprung: str, text: str = "") -> None:
+        if str(pid) in gesucht:
+            aus.append({"art": art, "id": f"{pid}:{sprung}", "titel": titel, "text": text, "bezug": gesucht[str(pid)],
+                        "link": {"karte": KARTE_TYP, "parameter": {"pebs_gehalt": sprung}}})
+
+    if not gesucht:
+        return aus
+    for z in erg.get("zeilen") or []:
+        for d in z.get("dokumente") or []:
+            dazu(d.get("id"), "abrechnung", f"Gehaltsabrechnungen · {monat_name(z['monat'])}", z["monat"],
+                 "zählt nicht" if d.get("art") == "ignorieren" else "")
+    for d in erg.get("ohne_monat") or []:
+        dazu(d.get("id"), "abrechnung", "Gehaltsabrechnungen · Monat nicht erkannt", "", "bitte den Monat eintragen")
+    for d in erg.get("lstb") or []:
+        dazu(d.get("id"), "lstb", f"Lohnsteuerbescheinigungen · {d.get('jahr') or 'Jahr nicht erkannt'}", f"lstb-{d.get('id')}")
+    for m in erg.get("sv") or []:
+        jahr = str(m.get("bis") or m.get("von") or "")[:4]
+        for d in m.get("dokumente") or []:
+            dazu(d.get("id"), "sv", " · ".join(x for x in ("Meldungen zur Sozialversicherung", jahr,
+                                                           m.get("grund_name")) if x), f"sv-{m['id']}")
+    return aus
 
 
 def _dok_kurz(d: dict[str, Any]) -> dict[str, Any]:

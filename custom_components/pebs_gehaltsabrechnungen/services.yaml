@@ -154,6 +154,13 @@ diagnose:
       selector:
         boolean:
 
+verbund_dokumente:
+  fields:
+    bezuege:
+      required: true
+      selector:
+        object:
+
 assistent_offen:
   fields:
     mit_verworfen:
