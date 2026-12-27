@@ -10,7 +10,7 @@
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an. Tags und Releases nicht von Hand anlegen oder verschieben.
 - In Home Assistant installieren: warten, bis GitHub das Release zeigt (`git ls-remote --tags origin`), dann im Marketplace `update_information` und `download` für dieses Repo (Kennung 1500650622), danach Home Assistant neu starten.
-- Beim Nutzer eingerichtet (17.12.2026): Dashboard „Finanzen“ (`dashboard-finanzen`), Tab „Gehalt“ (Pfad `gehalt`, Panel, nach „Kosten“). Wo die Karte gerade liegt, sagt der Websocket `pebs_gehaltsabrechnungen/ort`.
+- Beim Nutzer eingerichtet (17.12.2026): Dashboard „Finanzen“ (`dashboard-finanzen`), Tab „Gehalt“ (Pfad `gehalt`, Panel; am 27.12.2026 zwischen „Versicherungen Sparverträge“ und „Google Play“ – die Reihenfolge der Tabs ändert sich mit neuen Tabs). Wo die Karte gerade liegt, sagt der Websocket `pebs_gehaltsabrechnungen/ort`.
 - Neue Funktionen in der Karte immer auch in den zugeklappten Erklärungen beschreiben („Wichtig zu wissen“, „Was wird verglichen?“, „Was bedeuten die Einstellungen?“).
 
 ## Datenschutz (Gehaltsdaten!)
