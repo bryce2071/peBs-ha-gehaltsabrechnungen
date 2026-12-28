@@ -182,7 +182,7 @@
 
 ## Korrigieren aus dem peBs Assistenten (ab 1.15.0)
 
-- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-Assistent, Punkt 9; `aktion` stand | weg | zurueck |
+- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-ha-assistent, Punkt 9; `aktion` stand | weg | zurueck |
   aendern | annehmen, `paperless_id`/`dokument`, `id`, `wert`). „Keine Gehaltsunterlage“ lässt ein Dokument hier nicht mehr zählen. Code: `logik.dokument_korrektur`: Korrektur `art: ignorieren` (auch für Meldungen zur Sozialversicherung); `LESEN_HINWEIS` lässt Claude den Dokumenttyp setzen, wenn der Nutzer ein Dokument hierher gibt.
   Die Karte des Assistenten zeigt die Knöpfe unter „Verarbeitet und weitergeleitet an“ – ändern sich Felder, dort mitziehen.
 
@@ -195,7 +195,7 @@
     (nebeneinander, am Handy untereinander). Nur dann eine Aufgabe.
   - Anderes Datum, anderer Betrag, andere Nummer oder eine andere Person im Haushalt: kein Doppel, keine Frage.
 - Dokumente (Paperless, Synology Drive) prüft und löscht nur peBs Assistent; hier geht es um die eigenen Einträge.
-  Vorbild: Repo peBs-Assistent, `dubletten_logik.py`, `dubletten.py`, in der Karte `_dublettenHtml` und
+  Vorbild: Repo peBs-ha-assistent, `dubletten_logik.py`, `dubletten.py`, in der Karte `_dublettenHtml` und
   `_dubletteFrageHtml` (dort in der CLAUDE.md: „Dubletten ab“).
 - Diese Regel ist hier nur festgehalten. Was es in dieser Integration schon gegen Doppeltes gibt, steht oben; bei der
   nächsten passenden Änderung angleichen. Verlangt eine Regel oben ausdrücklich ein OK vor dem Löschen, vorher fragen.
