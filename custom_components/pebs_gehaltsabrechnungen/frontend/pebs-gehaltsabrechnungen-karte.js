@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.17.1";
+  const VERSION = "1.17.2";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -3773,6 +3773,7 @@
         "<b>Nicht lesbar – ignorieren oder überall löschen</b> (neu in 1.7): Unter „Zu entscheiden“ › „Beträge nicht lesbar“ gibt es zwei weitere Antworten. <b>Ignorieren (ohne Beträge):</b> Der Monat zählt als da, nur fehlen seine Beträge in den Summen; die Frage kommt nicht wieder, und das Dokument geht nicht mehr an Claude – zurück mit „Wieder fragen“ unter „Verworfen“. <b>Dokument überall löschen</b> (mit peBs Assistent ab 1.54, auch bei „Monat fehlt“ eines nicht lesbaren Dokuments): Nach einer Rückfrage kommt das Dokument in Paperless in den Papierkorb (dort wiederherstellbar) und verschwindet im Assistenten samt der Datei, die er in Synology Drive abgelegt hat; hier ist es sofort weg. Fehlt der Monat danach, steht er unter „Fehlende Gehaltsabrechnungen“ – dort eine lesbare Fassung hochladen. Ein PDF mit Passwort können weder Paperless noch Claude lesen; der Assistent sagt das beim Anzeigen ausdrücklich.",
         "<b>PDF mit Passwort</b> (mit peBs Assistent ab 1.57): Hinterlege das Passwort deiner Abrechnungen im peBs Assistenten unter Einstellungen → „PDFs mit Passwort“. Neue Abrechnungen entsperrt er dann beim Hochladen selbst – in Drive und Paperless liegt nur die Fassung ohne Passwort, und die Beträge werden hier ganz normal gelesen. Für schon abgelegte steht unter „Zu entscheiden“ › „Beträge nicht lesbar“ › „Dokument anzeigen“ der Knopf <b>Entsperren und neu einlesen</b>: Die Fassung ohne Passwort kommt als neues Dokument (mit Titel, Typ und Tags der alten), die alte in den Papierkorb von Paperless; der Monat erscheint danach mit seinen Beträgen.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen. Gelöscht wird nur über den peBs Assistenten und nur von Administratoren.",
+        "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
         "<b>Ansicht bleibt stehen (neu in 1.5):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
     }
