@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.17.3";
+  const VERSION = "1.18.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -1129,6 +1129,57 @@
       });
     }
   }
+
+  // ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
+  // Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
+  // beim Grundbuchstaben, Zahlen nach ihrem Wert. Sortiert werden alle <datalist> (Vorschläge beim Tippen) und jedes
+  // <select> mit dem Attribut data-pebs-az. Oben bleiben Einträge mit leerem Wert („alle“, „automatisch“, „bitte wählen“),
+  // unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“). Die Auswahl bleibt erhalten. Kein
+  // data-pebs-az bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen.
+  // Eine <datalist> mit eigener Reihenfolge bekommt data-pebs-az="aus".
+  // Einbinden: PebsAz.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+  class PebsAz {
+    static vergleich(a, b) {
+      return String(a ?? "").localeCompare(String(b ?? ""), "de", { sensitivity: "base", numeric: true });
+    }
+
+    static ordnen(wurzel) {
+      for (const liste of wurzel.querySelectorAll("select[data-pebs-az], datalist")) {
+        if (liste.getAttribute("data-pebs-az") === "aus") continue;
+        const wahl = liste.tagName === "SELECT";
+        const vorher = wahl ? liste.value : null;
+        let bewegt = false;
+        for (const eltern of [liste, ...liste.querySelectorAll("optgroup")]) {
+          const alt = [...eltern.children].filter((o) => o.tagName === "OPTION");
+          if (alt.length < 2) continue;
+          const neu = alt.map((o, i) => {
+            const wert = o.hasAttribute("value") ? o.getAttribute("value") : o.textContent.trim();
+            const rang = !wahl ? 1 : wert === "" ? 0 : /^(\+|__)|^-$/.test(wert) ? 2 : 1;
+            return { o, i, rang, text: (wahl ? o.textContent : wert || o.textContent).trim() };
+          }).sort((a, b) => a.rang - b.rang || (a.rang === 1 ? PebsAz.vergleich(a.text, b.text) : 0) || a.i - b.i).map((x) => x.o);
+          if (neu.every((o, i) => o === alt[i])) continue;
+          const platz = alt.map((o) => { const p = document.createComment(""); eltern.replaceChild(p, o); return p; });
+          platz.forEach((p, i) => eltern.replaceChild(neu[i], p));
+          bewegt = true;
+        }
+        if (bewegt && wahl && liste.value !== vorher) liste.value = vorher;
+      }
+    }
+
+    static anbinden(wurzel) {
+      if (!wurzel || PebsAz.gebunden.has(wurzel) || typeof MutationObserver === "undefined") return;
+      PebsAz.gebunden.add(wurzel);
+      const beobachter = new MutationObserver(() => lauf());
+      const lauf = () => {
+        beobachter.disconnect(); // das eigene Umsortieren nicht wieder beobachten
+        try { PebsAz.ordnen(wurzel); } catch (_e) { /* eine Liste, die sich nicht sortieren lässt, bleibt, wie sie ist */ }
+        beobachter.observe(wurzel, { childList: true, subtree: true });
+      };
+      lauf();
+    }
+  }
+  PebsAz.gebunden = new WeakSet();
+  // ------------------------------------------------------------------ Ende „Auswahllisten von A bis Z“
 
   // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
   // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -2853,6 +2904,7 @@
       PebsPosition.anbinden(this.shadowRoot);
       this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tip" });
       PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+      PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
       PebsAktualisieren.anbinden(this.shadowRoot); // animierter Aktualisieren-Knopf
       this._jahr = null;
       this._ag = "alle";
@@ -3439,8 +3491,8 @@
       return `<div class="form"><h4><ha-icon icon="mdi:pencil-outline"></ha-icon>Korrigieren</h4>
         <div class="feld">
           <label><span>Abrechnungsmonat (JJJJ-MM)</span><input data-f="monat" value="${esc(w.monat)}" placeholder="2026-03" inputmode="numeric"></label>
-          <label><span>Art</span><select data-f="art">${arten.map(([k, n]) => `<option value="${k}"${w.art === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
-          ${ags.length > 1 || (ags.length && offenAg) ? `<label><span>Arbeitgeber</span><select data-f="arbeitgeber">${offenAg ? `<option value="" selected>– bitte wählen –</option>` : ""}${ags.map((a) => `<option value="${esc(a.key)}"${w.arbeitgeber === a.key ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : ""}
+          <label><span>Art</span><select data-pebs-az data-f="art">${arten.map(([k, n]) => `<option value="${k}"${w.art === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+          ${ags.length > 1 || (ags.length && offenAg) ? `<label><span>Arbeitgeber</span><select data-pebs-az data-f="arbeitgeber">${offenAg ? `<option value="" selected>– bitte wählen –</option>` : ""}${ags.map((a) => `<option value="${esc(a.key)}"${w.arbeitgeber === a.key ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>` : ""}
         </div>
         <div class="feld">${this._d.felder.map((f) => `<label><span>${esc(f.name)}</span><input data-f="w_${f.key}" value="${esc(w[`w_${f.key}`])}" inputmode="decimal" placeholder="–"></label>`).join("")}</div>
         <label class="haken"><input type="checkbox" data-f="leeren" ${w.leeren ? "checked" : ""}> Leere Felder heißen „gibt es nicht“ (sonst gilt dort, was gelesen wurde)</label>
@@ -3620,7 +3672,7 @@
       const gruende = Object.entries(this._d.sv_gruende || {});
       const form = f ? `<div class="form" data-key="${esc(`svf:${nr}`)}"><h4><ha-icon icon="mdi:pencil-outline"></ha-icon>Meldung korrigieren</h4>
           <div class="feld">
-            <label class="breit"><span>Grund der Abgabe</span><select data-f="grund"><option value="">– wie gelesen –</option>${gruende.map(([k, n]) => `<option value="${esc(k)}"${f.grund === k ? " selected" : ""}>${esc(k)} – ${esc(n)}</option>`).join("")}</select></label>
+            <label class="breit"><span>Grund der Abgabe</span><select data-pebs-az data-f="grund"><option value="">– wie gelesen –</option>${gruende.map(([k, n]) => `<option value="${esc(k)}"${f.grund === k ? " selected" : ""}>${esc(k)} – ${esc(n)}</option>`).join("")}</select></label>
             <label><span>Von</span><input type="date" data-f="von" value="${esc(f.von)}"></label>
             <label><span>Bis</span><input type="date" data-f="bis" value="${esc(f.bis)}"></label>
             <label><span>Gemeldetes Entgelt (€)</span><input data-f="entgelt" value="${esc(f.entgelt)}" inputmode="decimal" placeholder="z. B. 38.500,00"></label>
@@ -3734,7 +3786,7 @@
           <label><span>Ende (JJJJ-MM)</span><input data-f="ende" value="${esc(w.ende)}" placeholder="läuft noch" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Suchwort fürs Konto</span><input data-f="suchwort" value="${esc(w.suchwort)}" placeholder="${esc(a.suchwort || "")}" data-aktion="agForm|${esc(a.key)}"></label>
           <label><span>Zahltag</span><select data-f="zahlung" data-aktion="agForm|${esc(a.key)}"><option value="ende"${w.zahlung !== "voraus" ? " selected" : ""}>zum Monatsende oder danach</option><option value="voraus"${w.zahlung === "voraus" ? " selected" : ""}>im Voraus (z. B. Beamte)</option></select></label>
-          ${andere.length ? `<label><span>Zusammenfassen mit</span><select data-f="gleich" data-aktion="agForm|${esc(a.key)}"><option value="">–</option>${andere.map((x) => `<option value="${esc(x.key)}"${w.gleich === x.key ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : ""}
+          ${andere.length ? `<label><span>Zusammenfassen mit</span><select data-pebs-az data-f="gleich" data-aktion="agForm|${esc(a.key)}"><option value="">–</option>${andere.map((x) => `<option value="${esc(x.key)}"${w.gleich === x.key ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : ""}
         </div>
         <label class="haken"><input type="checkbox" data-f="aus" ${w.aus ? "checked" : ""} data-aktion="agForm|${esc(a.key)}"> Ausblenden (nicht prüfen, nicht in den Summen)</label>
         <label class="haken"><input type="checkbox" data-f="weiter" ${w.weiter ? "checked" : ""} data-aktion="agForm|${esc(a.key)}"> Läuft weiter (nicht als beendet vermuten)</label>
@@ -3790,6 +3842,7 @@
         "<b>Nicht lesbar – ignorieren oder überall löschen</b> (neu in 1.7): Unter „Zu entscheiden“ › „Beträge nicht lesbar“ gibt es zwei weitere Antworten. <b>Ignorieren (ohne Beträge):</b> Der Monat zählt als da, nur fehlen seine Beträge in den Summen; die Frage kommt nicht wieder, und das Dokument geht nicht mehr an Claude – zurück mit „Wieder fragen“ unter „Verworfen“. <b>Dokument überall löschen</b> (mit peBs Assistent ab 1.54, auch bei „Monat fehlt“ eines nicht lesbaren Dokuments): Nach einer Rückfrage kommt das Dokument in Paperless in den Papierkorb (dort wiederherstellbar) und verschwindet im Assistenten samt der Datei, die er in Synology Drive abgelegt hat; hier ist es sofort weg. Fehlt der Monat danach, steht er unter „Fehlende Gehaltsabrechnungen“ – dort eine lesbare Fassung hochladen. Ein PDF mit Passwort können weder Paperless noch Claude lesen; der Assistent sagt das beim Anzeigen ausdrücklich.",
         "<b>PDF mit Passwort</b> (mit peBs Assistent ab 1.57): Hinterlege das Passwort deiner Abrechnungen im peBs Assistenten unter Einstellungen → „PDFs mit Passwort“. Neue Abrechnungen entsperrt er dann beim Hochladen selbst – in Drive und Paperless liegt nur die Fassung ohne Passwort, und die Beträge werden hier ganz normal gelesen. Für schon abgelegte steht unter „Zu entscheiden“ › „Beträge nicht lesbar“ › „Dokument anzeigen“ der Knopf <b>Entsperren und neu einlesen</b>: Die Fassung ohne Passwort kommt als neues Dokument (mit Titel, Typ und Tags der alten), die alte in den Papierkorb von Paperless; der Monat erscheint danach mit seinen Beträgen.",
         "<b>Datenschutz:</b> Standardmäßig sehen nur Administratoren die Gehaltsdaten (Zahnrad). Der Sensor zählt nur fehlende Abrechnungen. Gelöscht wird nur über den peBs Assistenten und nur von Administratoren.",
+        "<b>Auswahllisten von A bis Z (neu in 1.18):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.",
         "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
         "<b>Ansicht bleibt stehen (neu in 1.5):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
