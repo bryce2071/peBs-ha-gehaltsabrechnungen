@@ -289,3 +289,18 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Aufklappbare Zeilen im grünen und blauen Bereich hinterlegt (`--pl-zeile` grau, `--pl-zeile-offen` hellgrün/hellblau, oben und „Zuklappen“ unten) und schmaler.
 - Im blauen Bereich keine Trennlinien (`section`, `hr`) und kein Leerraum vor den Überschriften-Balken.
 - Versionsnummer rechts in der Kopfzeile: Getter `pebsVersion` der Karte (oder `version` an `PebsLeiste.zeichnen`); eigene Versionszeilen in Erklärungen/Einstellungen entfernt.
+
+## Kleines Fragezeichen am Abschnitt (ab 1.20.0)
+
+- Wunsch des Nutzers (31.12.2026, Regel für alle peBs-Karten, Vorbild peBs Assistent 1.113.0): Die Erklärung zu einem
+  einzelnen Abschnitt oder Kasten steht nicht oben hinter dem großen Fragezeichen, sondern hinter einem kleinen grünen
+  Fragezeichen rechts in der Überschrift des Abschnitts. Hinter dem großen Fragezeichen bleibt, was die ganze Karte, einen
+  ganzen Reiter oder die Einstellungen erklärt.
+- Baustein in der Karte: `_hilfeK(key, titel, punkte, nachsatz)` → `{ knopf, text }` (gleich in allen Karten mit diesem
+  Umbau; Stil `.hk-knopf`, `.hk-text`, `.hk-zu`, `.hk-kopf`). `knopf` gehört in die Überschrift, `text` direkt darunter.
+  Auf und zu geht ohne Neuzeichnen (ein Klick-Hörer an der Wurzel, Attribut `data-hk`); offen bleibt über `_hkOffen`
+  auch nach dem Neuzeichnen. Kein Knopf in einen `<button>` setzen.
+- Hier: beim Vergleich mit der Lohnsteuerbescheinigung (`lstb-<Schlüssel>`), an der Liste der Lohnsteuerbescheinigungen (`lstbliste`) und an den Meldungen zur Sozialversicherung (`sv`).
+- Neue Abschnitte mit eigener Erklärung genauso bauen, nicht mit `_hilfe(…)`.
+- Geprüft am 31.12.2026: Baustein für sich im Test-Browser (öffnen, schließen, Neuzeichnen, 40 px Tippfläche), die Karte
+  selbst nur mit `node --check` und den Tests – nicht im Bild und nicht im echten Home Assistant.

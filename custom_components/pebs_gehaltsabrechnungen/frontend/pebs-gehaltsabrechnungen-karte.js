@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.19.1";
+  const VERSION = "1.20.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -191,6 +191,18 @@
     td.z, th.z { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
     tr.ab td { color:#c2410c; font-weight:600; }
     .tip { position:absolute; z-index:5; pointer-events:none; background:var(--card-background-color, #fff); color:var(--primary-text-color); border:1px solid var(--divider-color); border-radius:8px; padding:6px 8px; font-size:.78rem; box-shadow:0 2px 8px rgba(0,0,0,.18); max-width:260px; display:none; line-height:1.45; }
+    /* Kleines Fragezeichen am Abschnitt (gleich in allen peBs-Karten mit Abschnitts-Erklärungen) */
+    .hk-knopf { flex: none; align-self: center; width: 40px; height: 40px; margin: -9px -8px -9px auto; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--success-color, #43a047); cursor: pointer; display: inline-grid; place-items: center; font: inherit; vertical-align: middle; }
+    .hk-knopf ha-icon, h2 .hk-knopf ha-icon, h3 .hk-knopf ha-icon, h4 .hk-knopf ha-icon { --mdc-icon-size: 22px; color: var(--success-color, #43a047); }
+    .hk-knopf:hover, .hk-knopf:focus-visible { background: color-mix(in srgb, var(--success-color, #43a047) 18%, transparent); outline: none; }
+    .hk-kopf { display: flex; align-items: center; gap: 6px; }
+    h3 .r ~ .hk-knopf { margin-left: 0; }
+    .hk-text { margin: 6px 0 8px; border: 2px solid var(--success-color, #43a047); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, #fff)); font-weight: 400; text-align: left; }
+    .hk-text[hidden] { display: none; }
+    .hk-inhalt { padding: 8px 12px; font-size: 13px; line-height: 1.45; color: var(--primary-text-color); }
+    .hk-inhalt ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; } .hk-inhalt p { margin: 6px 0 0; } .hk-inhalt b { font-weight: 600; }
+    .hk-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; margin: 0; padding: 2px 12px; border: 0; border-radius: 0; background: var(--success-color, #43a047); color: #fff; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+    .hk-zu ha-icon { color: #fff; --mdc-icon-size: 16px; }
     details.pebs-hilfe { border:1px dashed var(--divider-color); border-radius:10px; padding:6px 10px; margin:6px 0 8px; }
     details.pebs-hilfe > summary { cursor:pointer; list-style:none; display:flex; gap:6px; align-items:center; color:var(--primary-color); font-size:.86rem; font-weight:500; }
     details.pebs-hilfe > summary::-webkit-details-marker { display:none; }
@@ -3818,13 +3830,13 @@
       const lstbDok = (this._d.lstb || []).find((x) => String(x.id) === String(lv.id));
       const lstbForm = lstbDok && this._form?.ort !== "liste" && this._form?.art === "korrektur" && String(this._form.id) === String(lv.id) ? this._lstbFormHtml(lstbDok) : "";
       if (lv.status === "fehlt" && this._assistentDa()) knoepfe.push(`<button class="k mini haupt" data-aktion="hochladen|lstb|${esc(a.key)}"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Hochladen</button>`);
-      return `<div class="lstb"><div class="kz"><ha-icon icon="${icon}" style="color:${farbe};--mdc-icon-size:18px"></ha-icon><span>${esc(text)}</span>${knoepfe.join("")}</div>
-        ${tabelle}${lstbForm}
-        ${(lv.vergleich || []).length ? this._hilfe(`lstb-${a.key}`, "Was wird verglichen?", [
+      const hk = (lv.vergleich || []).length ? this._hilfeK(`lstb-${a.key}`, "Was wird verglichen?", [
           "Die Summe aller Abrechnungen des Jahres mit dem Ausdruck der elektronischen Lohnsteuerbescheinigung: Zeile 3 (Bruttoarbeitslohn) mit dem Steuer-Brutto, 4–7 mit Lohnsteuer, Soli und Kirchensteuer, 23a, 25, 26 und 27 mit den Arbeitnehmeranteilen zur Renten-, Kranken-, Pflege- und Arbeitslosenversicherung.",
           "Bis 1 € Unterschied gilt als gleich (Rundung). Weicht etwas ab, fehlt meist eine Abrechnung, eine Korrektur ist nicht da oder ein Betrag wurde falsch gelesen – „Korrigieren“ in der Zeile des Monats.",
           "Für die Steuererklärung (Anlage N) zählen die Werte der Lohnsteuerbescheinigung – ELSTER kann sie auch selbst abrufen.",
-        ]) : ""}
+        ]) : { knopf: "", text: "" };
+      return `<div class="lstb"><div class="kz"><ha-icon icon="${icon}" style="color:${farbe};--mdc-icon-size:18px"></ha-icon><span>${esc(text)}</span>${knoepfe.join("")}${hk.knopf}</div>${hk.text}
+        ${tabelle}${lstbForm}
       </div>`;
     }
 
@@ -3867,14 +3879,14 @@
       const namen = this._d.lstb_namen || {};
       const text = PebsWeitergeben.text("Lohnsteuerbescheinigungen", ...liste.map((d) => `${d.jahr || "ohne Jahr"} – ${this._agName(d.ag)}: ${Object.keys(namen).filter((f) => ok(d.werte?.[f])).map((f) => `${namen[f]} ${eur(d.werte[f])}`).join(", ") || "Beträge nicht gelesen"}`));
       const luecken = liste.filter((d) => this._lstbFehlt(d).length).length;
-      return `<h3 data-anker="lstb"><ha-icon icon="mdi:file-percent-outline"></ha-icon>Lohnsteuerbescheinigungen<span class="r">${liste.length} – alle Jahre${luecken ? ` · ${luecken} unvollständig` : ""}</span></h3>
-        <div class="sv">${liste.map((d) => this._lstbZeileHtml(d)).join("")}</div>
-        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:lstb", titel: "Lohnsteuerbescheinigungen", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
-        ${this._hilfe("lstbliste", "Was steht in dieser Liste?", [
+      const hk = this._hilfeK("lstbliste", "Was steht in dieser Liste?", [
           "<b>Alle Lohnsteuerbescheinigungen</b> (früher Lohnsteuerkarte; neu in 1.13) aus Paperless über alle Jahre, neueste zuerst. Rechts steht der Bruttoarbeitslohn (Zeile 3). Neue erscheinen von selbst.",
           "<b>Antippen</b> zeigt alle gelesenen Zeilen, das Dokument und ob die Beträge zur Summe deiner Abrechnungen passen. Den Vergleich Zeile für Zeile gibt es weiterhin oben beim Arbeitgeber im jeweiligen Jahr.",
           "<b>Orange</b> heißt: Jahr, Bruttoarbeitslohn oder Lohnsteuer ließen sich nicht lesen (meist ein Scan). Über „Werte eintragen“ ergänzt du sie.",
-        ])}`;
+        ]);
+      return `<h3 data-anker="lstb"><ha-icon icon="mdi:file-percent-outline"></ha-icon>Lohnsteuerbescheinigungen<span class="r">${liste.length} – alle Jahre${luecken ? ` · ${luecken} unvollständig` : ""}</span>${hk.knopf}</h3>${hk.text}
+        <div class="sv">${liste.map((d) => this._lstbZeileHtml(d)).join("")}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:lstb", titel: "Lohnsteuerbescheinigungen", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}`;
     }
 
     _lstbFehlt(d) {
@@ -3920,16 +3932,16 @@
       if (!liste.length) return "";
       const text = PebsWeitergeben.text("Meldungen zur Sozialversicherung", ...liste.map((m) => `${this._svZeitraum(m)}: ${m.grund_name || "Meldung"} – ${m.name}${ok(m.entgelt) ? ` – ${eur(m.entgelt, m.entgelt % 1 ? 2 : 0)}` : ""}`));
       const unvollstaendig = liste.filter((m) => (m.fehlt || []).length).length;
-      return `<h3 data-anker="sv"><ha-icon icon="mdi:shield-account-outline"></ha-icon>Meldungen zur Sozialversicherung<span class="r">${liste.length} – alle Jahre${unvollstaendig ? ` · ${unvollstaendig} unvollständig` : ""}</span></h3>
-        <div class="sv">${liste.map((m) => this._svZeileHtml(m)).join("")}</div>
-        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:sv", titel: "Meldungen zur Sozialversicherung", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
-        ${this._hilfe("sv", "Was sind diese Meldungen?", [
+      const hk = this._hilfeK("sv", "Was sind diese Meldungen?", [
           "<b>Meldebescheinigungen zur Sozialversicherung</b> (neu in 1.12): Der Arbeitgeber meldet der Krankenkasse und damit der Rentenversicherung, wie lange du beschäftigt warst und wie viel du verdient hast – jedes Jahr als Jahresmeldung, dazu bei Beginn und Ende. Danach richtet sich deine Rente. Mit dem Versicherungsverlauf der Rentenversicherung vergleichen und aufbewahren.",
           "<b>Woher:</b> aus Paperless, Dokumenttyp oder Titel „Meldebescheinigung Sozialversicherung“, „Jahresmeldung Sozialversicherung“ oder ähnlich. Neue erscheinen von selbst. Stehen mehrere Meldungen in einem Dokument (z. B. Abmeldung und Jahresmeldung), bekommt jede ihre Zeile.",
           "<b>Doppelt abgelegt?</b> Dieselbe Meldung in mehreren Dokumenten steht nur einmal da, mit „2× abgelegt“. Aufgeklappt siehst du beide Dokumente.",
           "<b>Entgelt</b> ist das gemeldete beitragspflichtige Entgelt in vollen Euro. Es kann vom Brutto der Abrechnungen abweichen (Beitragsbemessungsgrenze, beitragsfreie Teile) und zählt nicht in den Jahressummen.",
           "<b>Korrigieren:</b> Ließ sich ein Scan nicht ganz lesen, steht die Zeile orange da. Antippen und „Korrigieren“ – leere Felder heißen „wie gelesen“.",
-        ])}`;
+        ]);
+      return `<h3 data-anker="sv"><ha-icon icon="mdi:shield-account-outline"></ha-icon>Meldungen zur Sozialversicherung<span class="r">${liste.length} – alle Jahre${unvollstaendig ? ` · ${unvollstaendig} unvollständig` : ""}</span>${hk.knopf}</h3>${hk.text}
+        <div class="sv">${liste.map((m) => this._svZeileHtml(m)).join("")}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: "gehalt:sv", titel: "Meldungen zur Sozialversicherung", text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}`;
     }
 
     _svZeileHtml(m) {
@@ -4091,6 +4103,40 @@
     }
 
     // ------------------------------------------------------------------ Erklärungen
+    /* Kleines Fragezeichen am Abschnitt (ab 1.20.0, Wunsch des Nutzers vom 31.12.2026, gleich in allen peBs-Karten mit
+       Abschnitts-Erklärungen): Die Erklärung eines einzelnen Abschnitts steht nicht oben hinter dem großen Fragezeichen,
+       sondern hinter einem kleinen grünen Fragezeichen rechts in der Überschrift des Abschnitts. Liefert { knopf, text }:
+       knopf gehört in die Überschrift, text direkt darunter. Tippen öffnet und schließt ohne Neuzeichnen; was offen ist,
+       bleibt beim Neuzeichnen offen (_hkOffen). */
+    _hilfeK(key, titel, punkte, nachsatz = "") {
+      const liste = (punkte || []).filter(Boolean);
+      if (!liste.length && !nachsatz) return { knopf: "", text: "" };
+      if (!this._hkOffen) {
+        this._hkOffen = new Set();
+        (this.shadowRoot || this).addEventListener("click", (ev) => {
+          const b = ev.target && ev.target.closest ? ev.target.closest("[data-hk]") : null;
+          if (!b) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const k = b.dataset.hk, auf = !this._hkOffen.has(k), wurzel = this.shadowRoot || this;
+          if (auf) this._hkOffen.add(k); else this._hkOffen.delete(k);
+          wurzel.querySelectorAll(".hk-knopf").forEach((x) => {
+            if (x.dataset.hk !== k) return;
+            x.classList.toggle("an", auf);
+            x.setAttribute("aria-expanded", String(auf));
+            const i = x.querySelector("ha-icon");
+            if (i) i.setAttribute("icon", auf ? "mdi:help-circle" : "mdi:help-circle-outline");
+          });
+          wurzel.querySelectorAll(".hk-text").forEach((x) => { if (x.dataset.hkText === k) x.hidden = !auf; });
+        }, true);
+      }
+      const auf = this._hkOffen.has(String(key));
+      const k = String(key).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const knopf = `<button type="button" class="hk-knopf${auf ? " an" : ""}" data-hk="${k}" aria-expanded="${auf}" aria-label="Erklärung: ${titel}" title="Erklärung: ${titel}"><ha-icon icon="${auf ? "mdi:help-circle" : "mdi:help-circle-outline"}"></ha-icon></button>`;
+      const text = `<div class="hk-text" data-hk-text="${k}"${auf ? "" : " hidden"}><div class="hk-inhalt"><ul>${liste.map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div><button type="button" class="hk-zu" data-hk="${k}"><ha-icon icon="mdi:chevron-up"></ha-icon>Zuklappen</button></div>`;
+      return { knopf, text };
+    }
+
     _hilfe(key, titel, punkte, nachsatz = "") {
       if (!this._hilfeOffen) {
         this._hilfeOffen = new Set();
@@ -4107,6 +4153,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Kleines Fragezeichen am Abschnitt (neu in 1.20):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift: beim Vergleich mit der Lohnsteuerbescheinigung („Was wird verglichen?“), bei der Liste der Lohnsteuerbescheinigungen und bei den Meldungen zur Sozialversicherung. Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte und die Einstellungen.",
         "<b>Fragezeichen und Zahnrad (neu in 1.19):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
         "<b>Auf- und Zuklappen (neu in 1.19):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“; ein Tipp auf die offene Überschrift schließt sie ebenfalls. Neu in 1.19.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.",
         "<b>Fragen an Claude als orange Zahl (neu in 1.17):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Jahr und am Knopf „Claude fragen“ – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast. Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.",
