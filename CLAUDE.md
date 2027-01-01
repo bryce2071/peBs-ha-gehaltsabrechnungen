@@ -304,3 +304,11 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Neue Abschnitte mit eigener Erklärung genauso bauen, nicht mit `_hilfe(…)`.
 - Geprüft am 31.12.2026: Baustein für sich im Test-Browser (öffnen, schließen, Neuzeichnen, 40 px Tippfläche), die Karte
   selbst nur mit `node --check` und den Tests – nicht im Bild und nicht im echten Home Assistant.
+
+## Sprung direkt zum Eintrag im peBs Assistenten (ab 1.21.0)
+
+- Vorhaben des Nutzers (31.12.2026/1.1.2027): Fragen stehen nur im Persönlichen Assistenten, ein Tipp in der Karte
+  springt direkt zur Entscheidung (peBs Assistent ab 1.114.0, Parameter `eintrag`). Hier: `zumAssistenten|fehlt|f:<ag>:<Monat>`
+  an der Zeile eines fehlenden Monats → `_a_zumAssistenten(gruppe, eintrag)`. Die Sammel-Hinweise oben springen weiter
+  zur Gruppe. „Deaktivieren“/„Wieder aktivieren“ am Arbeitgeber und „Korrigieren“ bleiben in der Karte (Einstellung bzw.
+  Korrektur – Linie des Nutzers).

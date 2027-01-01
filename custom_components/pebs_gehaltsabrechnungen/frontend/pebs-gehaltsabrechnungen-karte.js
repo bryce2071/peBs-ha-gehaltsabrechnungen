@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.20.0";
+  const VERSION = "1.21.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -3737,7 +3737,7 @@
       const k = z.konto;
       if (z.status === "fehlt") {
         teile.push(`<div>Für ${esc(monatL(z.monat))} ist keine Gehaltsabrechnung in Paperless${k?.status === "gutschrift" ? ` – auf dem Konto kam am ${esc(datum(k.datum))} aber eine Gutschrift über ${esc(eur(k.betrag))}` : ""}. Hochladen geht über den peBs Assistenten; gibt es für den Monat keine (Elternzeit, unbezahlter Urlaub), sagst du es dort unter „Zu entscheiden“.</div>
-          ${this._assistentDa() ? `<div class="knoepfe"><button class="k haupt" data-aktion="hochladen|${z.monat}|${esc(z.ag)}"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Hochladen</button><button class="k" data-aktion="zumAssistenten|fehlt"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten</button></div>` : ""}`);
+          ${this._assistentDa() ? `<div class="knoepfe"><button class="k haupt" data-aktion="hochladen|${z.monat}|${esc(z.ag)}"><ha-icon icon="mdi:file-upload-outline"></ha-icon>Hochladen</button><button class="k" data-aktion="zumAssistenten|fehlt|f:${esc(z.ag)}:${z.monat}"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten</button></div>` : ""}`);
       }
       if (z.status === "kommt") teile.push(`<div>Die Abrechnung für ${esc(monatL(z.monat))} ist noch nicht fällig – sie zählt als fehlend erst ${this._d.nachfrist || 20} Tage nach Monatsende.</div>`);
       if (z.status === "ohne") teile.push(`<div>Für diesen Monat erwartest du keine Abrechnung. Zurücknehmen geht im peBs Assistenten unter „Zu entscheiden“ › „Fehlende Gehaltsabrechnungen“ (Verworfenes) oder in den Einstellungen des Arbeitgebers.</div>`);
@@ -4153,6 +4153,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Sprung direkt zum Monat (neu in 1.21):</b> „Im Assistenten“ an einem fehlenden Monat öffnet im peBs Assistenten unter „Zu entscheiden“ nicht mehr nur die Liste „Fehlende Gehaltsabrechnungen“, sondern springt zu genau diesem Monat – der Eintrag ist dort umrandet. „Zurück zu den Gehaltsabrechnungen“ führt wieder hierher. Braucht peBs Assistent ab 1.114. „Deaktivieren“ am Arbeitgeber und „Korrigieren“ bleiben hier – das sind Einstellungen und Korrekturen, keine Fragen.",
         "<b>Kleines Fragezeichen am Abschnitt (neu in 1.20):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift: beim Vergleich mit der Lohnsteuerbescheinigung („Was wird verglichen?“), bei der Liste der Lohnsteuerbescheinigungen und bei den Meldungen zur Sozialversicherung. Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte und die Einstellungen.",
         "<b>Fragezeichen und Zahnrad (neu in 1.19):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
         "<b>Auf- und Zuklappen (neu in 1.19):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“; ein Tipp auf die offene Überschrift schließt sie ebenfalls. Neu in 1.19.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.",
@@ -4273,8 +4274,10 @@
       return knopf ? null : undefined;
     }
 
-    async _a_zumAssistenten(gruppe) {
+    // ab 1.21.0: mit Kennung springt der Assistent (ab 1.114) direkt zu genau diesem Eintrag
+    async _a_zumAssistenten(gruppe, eintrag) {
       const erfolg = await window.pebsAssistent?.oeffnen?.(this._hass, { ansicht: "entscheiden", ziel: DOMAIN, gruppe: gruppe || "fehlt",
+        ...(eintrag ? { eintrag } : {}), zurueck: location.pathname + location.search,
         titel: gruppe === "pruefen" ? "Gehaltsabrechnungen prüfen" : "Fehlende Gehaltsabrechnungen",
         zurueckText: "Zurück zu den Gehaltsabrechnungen", herkunft: HERKUNFT });
       if (!erfolg) this._meldung("peBs Assistent nicht erreichbar.", true);
