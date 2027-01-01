@@ -123,7 +123,7 @@ def test_einrichten_lesen_dienste(hass: Any, monkeypatch: pytest.MonkeyPatch) ->
         assert (await _dienst(hass, "korrektur", {"paperless_id": 1, "zuruecksetzen": True}))["ok"]
         # Entscheidungen im Assistenten
         offen = await _dienst(hass, "assistent_offen", {"mit_verworfen": True})
-        assert offen["ok"] and [g["key"] for g in offen["gruppen"]] == ["fehlt", "pruefen"]
+        assert offen["ok"] and [g["key"] for g in offen["gruppen"]] == ["fehlt", "pruefen", "person"]
         ids = [e["id"] for e in offen["gruppen"][1]["eintraege"]]
         assert "k:musterfirma:2026-02" in ids
         r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "pruefen", "id": "k:musterfirma:2026-02",

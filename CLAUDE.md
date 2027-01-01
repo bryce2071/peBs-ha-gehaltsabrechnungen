@@ -312,3 +312,18 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   an der Zeile eines fehlenden Monats → `_a_zumAssistenten(gruppe, eintrag)`. Die Sammel-Hinweise oben springen weiter
   zur Gruppe. „Deaktivieren“/„Wieder aktivieren“ am Arbeitgeber und „Korrigieren“ bleiben in der Karte (Einstellung bzw.
   Korrektur – Linie des Nutzers).
+
+## „Wessen Abrechnungen sind das?“ im peBs Assistenten (ab 1.22.0)
+
+Wunsch des Nutzers vom 1.1.2027: die Frage „Für wen?“ überall im Persönlichen Assistenten, wo es Sinn macht.
+
+- Dritte Gruppe unter „Zu entscheiden“: `person` („Gehalt: Wessen Abrechnungen sind das?“), gebaut in
+  `logik.person_gruppe(arbeitgeber)` und am Ende von `_offene` angehängt. Ein Eintrag je Arbeitgeber (Reihe) ohne
+  `person`, nicht ausgeblendet, mit mindestens einem Dokument; Kennung `p:<key>`. Nur Name und Anzahlen, keine Beträge.
+- Aktionen: `person` (Formular, Feld `person`), `egal` („Nicht mehr fragen“ → Feld `person_egal` am Arbeitgeber, steht
+  dann unter „Verworfen“ mit `wiederherstellen`). `logik.person_entscheiden` speichert über `arbeitgeber_setzen`.
+- `kern` macht aus dem Textfeld eine Auswahl mit den Personen aus Home Assistant (`_personen_namen`), wenn es welche gibt.
+- Die Zahlen `fehlt`/`pruefen` (Sensor, orange Zahlen der Karte) zählen die Frage nicht mit.
+- Karte: am Arbeitgeber-Kopf die orange Marke „Für wen?“ (`_personFragen`), Sprung mit
+  `zumAssistenten|person|p:<key>`. Die Person bleibt im Zahnrad des Arbeitgebers änderbar.
+- Tests: `tests/test_logik.py::test_wessen_abrechnungen_im_assistenten`.

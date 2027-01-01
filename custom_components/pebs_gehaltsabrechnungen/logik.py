@@ -189,6 +189,7 @@ def _ag_sauber(a: dict[str, Any]) -> dict[str, Any]:
         "name": txt(a.get("name"), 80), "person": txt(a.get("person"), 40), "beginn": monat_ok(a.get("beginn")),
         "ende": monat_ok(a.get("ende")), "aus": bool(a.get("aus")), "suchwort": txt(a.get("suchwort"), 40),
         "zahlung": zahlung, "gleich": txt(a.get("gleich"), 60), "weiter": bool(a.get("weiter")),
+        "person_egal": bool(a.get("person_egal")),  # ab 1.22.0: „Wessen Abrechnungen?“ nicht mehr fragen
         "ohne": sorted({m for m in (monat_ok(x) for x in a.get("ohne") or []) if m})[-300:],
         "ohne_lstb": sorted({int(j) for j in a.get("ohne_lstb") or [] if str(j).isdigit()})[-50:],
         "konto_ok": sorted({m for m in (monat_ok(x) for x in a.get("konto_ok") or []) if m})[-300:],
@@ -589,6 +590,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         unklar = sorted({k for d in [*docs, *lstb] for k in d.get("ag_unklar") or [] if k != key})
         info: dict[str, Any] = {
             "key": key, "name": name, "paperless_name": paperless_name, "person": e["person"], "aus": e["aus"],
+            "person_egal": e["person_egal"],
             "beginn": e["beginn"], "ende": e["ende"], "zahlung": e["zahlung"], "gleich": e["gleich"],
             "suchwort": e["suchwort"] or ("" if ag_schluessel(paperless_name or name) in ALLGEMEIN
                                           else suchwort_vorschlag(paperless_name or name)),
@@ -1323,8 +1325,65 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                  "Passwort) oder ignorieren.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
+    gruppen.append(person_gruppe(arbeitgeber))  # ab 1.22.0
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,
             "vorschlaege": vorschlaege, "konto_wartet": konto_wartet}
+
+
+PERSON_GRUPPE = "person"
+
+
+def person_gruppe(arbeitgeber: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ab 1.22.0 (Wunsch des Nutzers vom 1.1.2027: „Für wen?“ überall im Persönlichen Assistenten, wo es Sinn macht):
+    einmal je Arbeitgeber (bzw. je Reihe bei zwei Personalnummern) „Wessen Abrechnungen sind das?“ – solange im
+    Zahnrad keine Person eingetragen ist. Nur Arbeitgeber mit Dokumenten, nicht ausgeblendete. Es gehen nur Name und
+    Anzahlen in den Eintrag, keine Beträge."""
+    eintraege, verworfen = [], []
+    for a in arbeitgeber:
+        if a.get("person") or a.get("aus") or not (a.get("anzahl") or a.get("lstb")):
+            continue
+        teile = []
+        if a.get("anzahl"):
+            teile.append(f"{a['anzahl']} Abrechnung{'en' if a['anzahl'] != 1 else ''}")
+        if a.get("lstb"):
+            teile.append(f"{a['lstb']} Lohnsteuerbescheinigung{'en' if a['lstb'] != 1 else ''}")
+        if a.get("person_egal"):
+            verworfen.append({"id": f"p:{a['key']}", "titel": a["name"], "unter": "Person bleibt offen",
+                              "aktionen": [{"key": "wiederherstellen", "name": "Wieder fragen", "icon": "mdi:restore"}]})
+            continue
+        eintraege.append({
+            "id": f"p:{a['key']}", "titel": f"{a['name']}: Wessen Abrechnungen sind das?", "unter": " · ".join(teile),
+            "hinweis": "Bei diesem Arbeitgeber ist noch keine Person eingetragen. Mit der Person steht der Name in der "
+                       "Karte am Arbeitgeber – wichtig, sobald mehrere im Haushalt Gehalt bekommen.",
+            "felder": [{"key": "person", "name": "Person", "typ": "text", "pflicht": True, "wert": "",
+                        "hinweis": "Vorname genügt"}],
+            "aktionen": [{"key": "person", "name": "Person eintragen …", "icon": "mdi:account-check-outline",
+                          "formular": True, "haupt": True},
+                         {"key": "egal", "name": "Nicht mehr fragen", "icon": "mdi:close"}]})
+    return {"key": PERSON_GRUPPE, "titel": "Gehalt: Wessen Abrechnungen sind das?", "icon": "mdi:account-question-outline",
+            "text": "Arbeitgeber, bei denen noch keine Person eingetragen ist – gefragt wird einmal je Arbeitgeber (bei "
+                    "zwei Personalnummern je Reihe).\n„Person eintragen …“ speichert sie am Arbeitgeber; ändern "
+                    "lässt sie sich jederzeit in der Karte im Zahnrad des Arbeitgebers. „Nicht mehr fragen“ lässt "
+                    "die Person offen (zurückholen unter „Verworfen“ mit „Wieder fragen“).",
+            "leer": "Bei allen Arbeitgebern ist die Person eingetragen.", "eintraege": eintraege, "verworfen": verworfen}
+
+
+def person_entscheiden(sp: dict[str, Any], eid: str, aktion: str, werte: dict[str, Any]) -> dict[str, Any]:
+    key = str(eid or "")[2:] if str(eid or "").startswith("p:") else ""
+    if not key:
+        return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht (mehr)."}
+    if aktion == "person":
+        person = txt((werte or {}).get("person"), 40)
+        if not person:
+            return {"ok": False, "fehler": "Bitte die Person eintragen."}
+        r = arbeitgeber_setzen(sp, {"key": key, "person": person, "person_egal": False})
+        return {"ok": True, "text": f"Eingetragen: {person}."} if r.get("ok") else r
+    if aktion in ("egal", "wiederherstellen"):
+        r = arbeitgeber_setzen(sp, {"key": key, "person_egal": aktion == "egal"})
+        if not r.get("ok"):
+            return r
+        return {"ok": True, "text": "Wird nicht mehr gefragt." if aktion == "egal" else "Wird wieder gefragt."}
+    return {"ok": False, "fehler": "Unbekannte Aktion (person, egal, wiederherstellen)."}
 
 
 def _datum_de(iso: str) -> str:
@@ -1494,7 +1553,7 @@ def arbeitgeber_setzen(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
         text = f"Deaktiviert – nach {monat_name(e['ende'])} wird nichts mehr erwartet."
     if "zahlung" in d:
         e["zahlung"] = "voraus" if d.get("zahlung") == "voraus" else "ende"
-    for feld in ("aus", "weiter"):
+    for feld in ("aus", "weiter", "person_egal"):
         if feld in d:
             e[feld] = bool(d.get(feld))
     for liste, feld in (("ohne", "ohne_dazu"), ("konto_ok", "konto_ok_dazu"), ("monate_ok", "monate_ok_dazu")):
@@ -1540,6 +1599,8 @@ def entscheiden(sp: dict[str, Any], erg: dict[str, Any], gruppe: str, eid: str, 
     """Antwort auf einen Knopf unter „Zu entscheiden“ im peBs Assistenten."""
     teile = str(eid or "").split(":")
     art = teile[0] if teile else ""
+    if gruppe == PERSON_GRUPPE:  # ab 1.22.0
+        return person_entscheiden(sp, eid, aktion, werte)
     if gruppe not in ("fehlt", "pruefen"):
         return {"ok": False, "fehler": "Unbekannte Gruppe."}
     if art == "f" and len(teile) == 3 and monat_ok(teile[2]):

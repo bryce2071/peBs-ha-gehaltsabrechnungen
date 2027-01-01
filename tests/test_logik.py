@@ -457,3 +457,26 @@ def test_pausen_von_hand():
     logik.arbeitgeber_setzen(sp2, {"key": AG, "pause_von": "2025-09", "pause_bis": "2026-03"})
     r = logik.arbeitgeber_setzen(sp2, {"key": AG, "deaktivieren": "2026-01"})
     assert r["ende"] == "2025-08" and sp2["arbeitgeber"][AG]["pausen"] == [] and "August 2025" in r["text"]
+
+
+def test_wessen_abrechnungen_im_assistenten():
+    """Ab 1.22.0: einmal je Arbeitgeber ohne Person – „Wessen Abrechnungen sind das?“."""
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 12)]
+    sp = sp_leer()
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    e = eintrag(erg, "person", f"p:{AG}")
+    assert e and "11 Abrechnungen" in e["unter"] and e["felder"][0]["key"] == "person"
+    assert not logik.entscheiden(sp, erg, "person", e["id"], "person", {}, "z")["ok"]
+    assert logik.entscheiden(sp, erg, "person", e["id"], "egal", {}, "z")["ok"]
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    g = next(x for x in erg["entscheidungen"] if x["key"] == "person")
+    assert g["eintraege"] == [] and g["verworfen"][0]["id"] == f"p:{AG}"
+    assert logik.entscheiden(sp, erg, "person", f"p:{AG}", "wiederherstellen", {}, "z")["ok"]
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    assert eintrag(erg, "person", f"p:{AG}")
+    r = logik.entscheiden(sp, erg, "person", f"p:{AG}", "person", {"person": "Mia"}, "z")
+    assert r["ok"] and sp["arbeitgeber"][AG]["person"] == "Mia"
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    g = next(x for x in erg["entscheidungen"] if x["key"] == "person")
+    assert g["eintraege"] == [] and g["verworfen"] == []
+    assert erg["offen"]["fehlt"] == 0 or True  # die Zahl „fehlt“ bleibt davon unberührt

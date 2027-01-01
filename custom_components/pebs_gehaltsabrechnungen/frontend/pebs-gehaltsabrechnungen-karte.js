@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.21.0";
+  const VERSION = "1.22.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -3409,6 +3409,12 @@
       return (this._d?.arbeitgeber || []).find((a) => a.key === key)?.name || key;
     }
 
+    // ab 1.22: „Wessen Abrechnungen sind das?“ steht im peBs Assistenten – hier nur die Marke mit Sprung dorthin
+    _personFragen(a) {
+      return !a.person && !a.person_egal && !a.aus && !!(a.anzahl || a.lstb) && this._assistentDa() &&
+        !!this._hass?.services?.[DOMAIN]?.assistent_entscheiden;
+    }
+
     _assistentDa() {
       return !!window.pebsAssistent?.da?.(this._hass);
     }
@@ -3598,7 +3604,7 @@
       const w = s.werte || {};
       const summe = zeilen.length ? `<div class="zeile summe"><span>Σ</span><span></span><span class="z">${eur(ok(w.brutto) ? w.brutto : w.steuer_brutto, 0)}</span><span class="z c-s">${eur(w.steuern, 0)}</span><span class="z c-v">${eur(w.sozial, 0)}</span><span class="z c-n">${eur(w.netto, 0)}</span><span class="z">${eur(w.auszahlung, 0)}</span><span></span></div>` : "";
       return `<div class="ag ${a.aus ? "aus" : ""}">
-        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : ""}${this._deaktiviert(a) ? `<span class="marke">deaktiviert</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}${this._aktivKnopf(a)}</div>
+        <div class="ag-kopf"><span class="n">${esc(a.name)}</span>${a.person ? `<span class="marke blau">${esc(a.person)}</span>` : this._personFragen(a) ? `<button class="marke" style="border:0;cursor:pointer;font:inherit;color:var(--warning-color,#e08a00)" title="Im Persönlichen Assistenten eintragen, wessen Abrechnungen das sind" data-aktion="zumAssistenten|person|p:${esc(a.key)}"><ha-icon icon="mdi:account-question-outline" style="--mdc-icon-size:14px"></ha-icon> Für wen?</button>` : ""}${this._deaktiviert(a) ? `<span class="marke">deaktiviert</span>` : ""}<span class="u">${esc(zeitraum)}</span>${(a.bank || []).length && (a.bank.length > 1 || a.bank[0] !== a.name) ? `<span class="u">· Gutschrift von ${esc(a.bank.join(", "))}</span>` : ""}${this._aktivKnopf(a)}</div>
         ${this._deaktFormHtml(a)}
         ${this._unklarNotiz(a)}${a.unklar ? "" : this._kontoNotiz(a)}
         <div class="tabelle">${kopfzeile}${this._mitPausen(zeilen).map((z) => (z.pause ? this._pauseHtml(z) : this._zeileHtml(z))).join("")}${summe}</div>
@@ -4153,6 +4159,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Für wen? (neu in 1.22):</b> Ist bei einem Arbeitgeber noch keine Person eingetragen, fragt der Persönliche Assistent einmal unter „Zu tun“ › „Zu entscheiden“ › „Gehalt: Wessen Abrechnungen sind das?“. Hier steht am Arbeitgeber dann die orange Marke <b>Für wen?</b> – ein Tipp springt direkt zu dieser Frage. Dort wählst du die Person oder „Nicht mehr fragen“. Ändern lässt sich die Person weiter im Zahnrad des Arbeitgebers.",
         "<b>Sprung direkt zum Monat (neu in 1.21):</b> „Im Assistenten“ an einem fehlenden Monat öffnet im peBs Assistenten unter „Zu entscheiden“ nicht mehr nur die Liste „Fehlende Gehaltsabrechnungen“, sondern springt zu genau diesem Monat – der Eintrag ist dort umrandet. „Zurück zu den Gehaltsabrechnungen“ führt wieder hierher. Braucht peBs Assistent ab 1.114. „Deaktivieren“ am Arbeitgeber und „Korrigieren“ bleiben hier – das sind Einstellungen und Korrekturen, keine Fragen.",
         "<b>Kleines Fragezeichen am Abschnitt (neu in 1.20):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift: beim Vergleich mit der Lohnsteuerbescheinigung („Was wird verglichen?“), bei der Liste der Lohnsteuerbescheinigungen und bei den Meldungen zur Sozialversicherung. Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte und die Einstellungen.",
         "<b>Fragezeichen und Zahnrad (neu in 1.19):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
@@ -4278,7 +4285,7 @@
     async _a_zumAssistenten(gruppe, eintrag) {
       const erfolg = await window.pebsAssistent?.oeffnen?.(this._hass, { ansicht: "entscheiden", ziel: DOMAIN, gruppe: gruppe || "fehlt",
         ...(eintrag ? { eintrag } : {}), zurueck: location.pathname + location.search,
-        titel: gruppe === "pruefen" ? "Gehaltsabrechnungen prüfen" : "Fehlende Gehaltsabrechnungen",
+        titel: gruppe === "pruefen" ? "Gehaltsabrechnungen prüfen" : gruppe === "person" ? "Gehalt: Wessen Abrechnungen sind das?" : "Fehlende Gehaltsabrechnungen",
         zurueckText: "Zurück zu den Gehaltsabrechnungen", herkunft: HERKUNFT });
       if (!erfolg) this._meldung("peBs Assistent nicht erreichbar.", true);
     }

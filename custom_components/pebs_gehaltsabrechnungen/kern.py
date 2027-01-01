@@ -416,6 +416,15 @@ class Kern:
             if not d.get("mit_verworfen"):
                 for g in gruppen:
                     g["verworfen"] = []
+            namen = self._personen_namen()  # ab 1.22.0: „Wessen Abrechnungen?“ mit den Personen aus Home Assistant
+            if namen:
+                for g in gruppen:
+                    if g.get("key") == logik.PERSON_GRUPPE:
+                        for e in g["eintraege"]:
+                            for f in e.get("felder") or []:
+                                if f.get("key") == "person":
+                                    f.update(typ="auswahl", hinweis="", optionen=[
+                                        {"wert": "", "name": "Bitte wählen …"}, *({"wert": n, "name": n} for n in namen)])
             return {"ok": True, "name": NAME, "gruppen": gruppen}
         if name == "assistent_entscheiden":
             erg = logik.entscheiden(self.sp, self.erg, str(d.get("gruppe") or ""), str(d.get("id") or ""),
@@ -429,6 +438,15 @@ class Kern:
                 return {"ok": True, "text": erg.get("text") or "Gespeichert."}
             return {"ok": False, "fehler": erg.get("fehler") or "Nicht gespeichert."}
         return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
+
+    def _personen_namen(self) -> list[str]:
+        """Namen der Personen in Home Assistant, A bis Z – leer, wenn es keine gibt."""
+        try:
+            namen = {str(st.attributes.get("friendly_name") or st.name or "").strip()
+                     for st in self.hass.states.async_all("person")}
+        except Exception:  # noqa: BLE001 – dann bleibt das Feld ein Textfeld
+            return []
+        return sorted((n for n in namen if n), key=str.casefold)
 
     async def _diagnose(self, d: dict[str, Any]) -> dict[str, Any]:
         """Nur Anzahlen – keine Beträge, Namen oder Texte. Mit layout: Aufbau einer Abrechnung ohne Inhalt."""
