@@ -480,3 +480,18 @@ def test_wessen_abrechnungen_im_assistenten():
     g = next(x for x in erg["entscheidungen"] if x["key"] == "person")
     assert g["eintraege"] == [] and g["verworfen"] == []
     assert erg["offen"]["fehlt"] == 0 or True  # die Zahl „fehlt“ bleibt davon unberührt
+
+
+def test_wessen_abrechnungen_zeigt_die_dokumente():
+    """Ab 1.23.0: die Dokumente stehen in der Frage – jedes einzeln zu öffnen, das neueste am Eintrag."""
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 4)]
+    e = eintrag(logik.auswerten(docs, sp_leer(), None, HEUTE), "person", f"p:{AG}")
+    assert e["paperless_id"] == 3 and [r["paperless_id"] for r in e["details"]] == [3, 2, 1]
+    assert e["details"][0]["titel"] == "Gehaltsabrechnung März 2026" and "3 Dokumente" in e["details_titel"]
+    # viele: die neuesten und das älteste einzeln, der Rest als eine Zeile; Ausgeblendetes nie
+    sp = sp_leer()
+    logik.korrektur_setzen(sp, {"paperless_id": 11, "art": "ignorieren"}, "z")
+    docs = [abrechnung(m, f"2026-{m:02d}") for m in range(1, 12)]
+    e = eintrag(logik.auswerten(docs, sp, None, HEUTE), "person", f"p:{AG}")
+    assert [r.get("paperless_id") for r in e["details"]] == [10, 9, 8, 7, 6, 5, 4, 1, None]
+    assert e["details"][-1]["id"] == logik.PERSON_REST and "2 Dokumente" in e["details"][-1]["titel"]

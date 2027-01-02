@@ -319,7 +319,14 @@ Wunsch des Nutzers vom 1.1.2027: die Frage „Für wen?“ überall im Persönli
 
 - Dritte Gruppe unter „Zu entscheiden“: `person` („Gehalt: Wessen Abrechnungen sind das?“), gebaut in
   `logik.person_gruppe(arbeitgeber)` und am Ende von `_offene` angehängt. Ein Eintrag je Arbeitgeber (Reihe) ohne
-  `person`, nicht ausgeblendet, mit mindestens einem Dokument; Kennung `p:<key>`. Nur Name und Anzahlen, keine Beträge.
+  `person`, nicht ausgeblendet, mit mindestens einem Dokument; Kennung `p:<key>`.
+- Ab 1.23.0 stehen die Dokumente in der Frage (Kritik des Nutzers vom 2.1.2027: „Wie soll ich eine Person zuordnen, wenn
+  du mir nicht mal sagst, um welche Abrechnung es geht?“): `logik._person_dokumente` liefert `paperless_id` (neuestes,
+  steht mit offenem Formular über dem Feld) und `details` (je Dokument eine Zeile mit Monat bzw. Jahr, Titel, Beträgen
+  und eigener `paperless_id`; ab `PERSON_ZEILEN` die neuesten und das älteste, dazu die Zeile `rest`, der `kern` den
+  Sprung in den Tab „Gehalt“ mitgibt). Regel für alle peBs-Integrationen: Jede Frage im Assistenten bringt die
+  Dokumente bzw. Einträge mit, um die es geht – nie nur Name und Anzahl. Test:
+  `test_wessen_abrechnungen_zeigt_die_dokumente`.
 - Aktionen: `person` (Formular, Feld `person`), `egal` („Nicht mehr fragen“ → Feld `person_egal` am Arbeitgeber, steht
   dann unter „Verworfen“ mit `wiederherstellen`). `logik.person_entscheiden` speichert über `arbeitgeber_setzen`.
 - `kern` macht aus dem Textfeld eine Auswahl mit den Personen aus Home Assistant (`_personen_namen`), wenn es welche gibt.

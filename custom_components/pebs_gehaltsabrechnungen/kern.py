@@ -425,6 +425,12 @@ class Kern:
                                 if f.get("key") == "person":
                                     f.update(typ="auswahl", hinweis="", optionen=[
                                         {"wert": "", "name": "Bitte wählen …"}, *({"wert": n, "name": n} for n in namen)])
+            # ab 1.23.0: „Weitere N Dokumente“ an dieser Frage springt in den Tab „Gehalt“
+            reste = [r for g in gruppen if g.get("key") == logik.PERSON_GRUPPE for e in g["eintraege"]
+                     for r in e.get("details") or [] if r.get("id") == logik.PERSON_REST]
+            if reste and (pfad := ((await self.ort()).get("eigen") or {}).get("pfad")):
+                for r in reste:
+                    r["link"] = {"pfad": pfad, "text": "Alle im Tab „Gehalt“", "icon": "mdi:open-in-app"}
             return {"ok": True, "name": NAME, "gruppen": gruppen}
         if name == "assistent_entscheiden":
             erg = logik.entscheiden(self.sp, self.erg, str(d.get("gruppe") or ""), str(d.get("id") or ""),

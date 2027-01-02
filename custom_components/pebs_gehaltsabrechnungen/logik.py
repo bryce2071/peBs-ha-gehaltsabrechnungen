@@ -1325,19 +1325,54 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                  "Passwort) oder ignorieren.",
          "leer": "Nichts zu prüfen.", "eintraege": pruefen, "verworfen": verworfen_p},
     ]
-    gruppen.append(person_gruppe(arbeitgeber))  # ab 1.22.0
+    gruppen.append(person_gruppe(arbeitgeber, wirksam))  # ab 1.22.0, mit den Dokumenten ab 1.23.0
     return {"fehlt": len(fehlt), "pruefen": len(pruefen), "entscheidungen": gruppen, "hinweise": hinweise,
             "vorschlaege": vorschlaege, "konto_wartet": konto_wartet}
 
 
 PERSON_GRUPPE = "person"
+PERSON_REST = "rest"  # Zeile „Weitere N Dokumente“ – der Kern ergänzt den Sprung in den Tab „Gehalt“
+PERSON_ZEILEN = 8  # so viele Dokumente stehen einzeln im Eintrag
 
 
-def person_gruppe(arbeitgeber: list[dict[str, Any]]) -> dict[str, Any]:
+def _person_dokumente(key: str, wirksam: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ab 1.23.0: die Dokumente zur Frage „Wessen Abrechnungen sind das?“ – jedes mit eigener `paperless_id`
+    („Dokument anzeigen“ je Zeile), das neueste auch am Eintrag (steht mit offenem Formular über dem Feld). Sind es
+    mehr als PERSON_ZEILEN, die neuesten und das älteste, der Rest als eine Zeile."""
+    docs: list[tuple[str, str, dict[str, Any]]] = []
+    for d in wirksam:
+        if d.get("ag") != key or d.get("art") == "ignorieren" or not d.get("id"):
+            continue
+        if d.get("doc_art") == "abrechnung" and monat_ok(d.get("monat")):
+            docs.append((d["monat"], f"Gehaltsabrechnung {monat_name(d['monat'])}", d))
+        elif d.get("doc_art") == "lstb":
+            jahr = d.get("jahr")
+            docs.append((f"{jahr}-13" if jahr else "", f"Lohnsteuerbescheinigung {jahr or '(Jahr unklar)'}", d))
+    if not docs:
+        return {}
+    docs.sort(key=lambda x: (x[0], str(x[2].get("datum") or ""), int(x[2]["id"])), reverse=True)
+    gezeigt = docs if len(docs) <= PERSON_ZEILEN else [*docs[:PERSON_ZEILEN - 1], docs[-1]]
+    zeilen: list[dict[str, Any]] = []
+    for _, titel, d in gezeigt:
+        w = d.get("werte") or {}
+        zeilen.append({"id": f"dok:{d['id']}", "datum": str(d.get("datum") or "")[:10], "titel": titel,
+                       "text": d.get("titel") or "", "paperless_id": d["id"],
+                       "angaben": [[FELD_NAMEN[f], _euro(w[f])] for f in ("brutto", "netto", "auszahlung")
+                                   if isinstance(w.get(f), (int, float))]})
+    rest = len(docs) - len(gezeigt)
+    if rest:
+        zeilen.append({"id": PERSON_REST, "titel": f"Weitere {rest} Dokumente dazwischen" if rest != 1
+                       else "Ein weiteres Dokument dazwischen",
+                       "text": "Oben stehen die neuesten und das älteste; alle stehen im Tab „Gehalt“."})
+    titel = "1 Dokument" if len(docs) == 1 else f"{len(docs)} Dokumente – neueste zuerst"
+    return {"paperless_id": docs[0][2]["id"], "details": zeilen, "details_titel": titel}
+
+
+def person_gruppe(arbeitgeber: list[dict[str, Any]], wirksam: list[dict[str, Any]]) -> dict[str, Any]:
     """Ab 1.22.0 (Wunsch des Nutzers vom 1.1.2027: „Für wen?“ überall im Persönlichen Assistenten, wo es Sinn macht):
     einmal je Arbeitgeber (bzw. je Reihe bei zwei Personalnummern) „Wessen Abrechnungen sind das?“ – solange im
-    Zahnrad keine Person eingetragen ist. Nur Arbeitgeber mit Dokumenten, nicht ausgeblendete. Es gehen nur Name und
-    Anzahlen in den Eintrag, keine Beträge."""
+    Zahnrad keine Person eingetragen ist. Nur Arbeitgeber mit Dokumenten, nicht ausgeblendete. Ab 1.23.0 stehen die
+    Dokumente selbst im Eintrag (`_person_dokumente`) – ohne sie ließ sich die Frage nicht beantworten."""
     eintraege, verworfen = [], []
     for a in arbeitgeber:
         if a.get("person") or a.get("aus") or not (a.get("anzahl") or a.get("lstb")):
@@ -1353,6 +1388,7 @@ def person_gruppe(arbeitgeber: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         eintraege.append({
             "id": f"p:{a['key']}", "titel": f"{a['name']}: Wessen Abrechnungen sind das?", "unter": " · ".join(teile),
+            **_person_dokumente(a["key"], wirksam),
             "hinweis": "Bei diesem Arbeitgeber ist noch keine Person eingetragen. Mit der Person steht der Name in der "
                        "Karte am Arbeitgeber – wichtig, sobald mehrere im Haushalt Gehalt bekommen.",
             "felder": [{"key": "person", "name": "Person", "typ": "text", "pflicht": True, "wert": "",
@@ -1362,7 +1398,9 @@ def person_gruppe(arbeitgeber: list[dict[str, Any]]) -> dict[str, Any]:
                          {"key": "egal", "name": "Nicht mehr fragen", "icon": "mdi:close"}]})
     return {"key": PERSON_GRUPPE, "titel": "Gehalt: Wessen Abrechnungen sind das?", "icon": "mdi:account-question-outline",
             "text": "Arbeitgeber, bei denen noch keine Person eingetragen ist – gefragt wird einmal je Arbeitgeber (bei "
-                    "zwei Personalnummern je Reihe).\n„Person eintragen …“ speichert sie am Arbeitgeber; ändern "
+                    "zwei Personalnummern je Reihe).\nDarunter stehen die Dokumente, um die es geht: „Dokument "
+                    "anzeigen“ öffnet jedes in seiner Zeile; mit „Person eintragen …“ steht das neueste gleich offen über dem "
+                    "Feld.\n„Person eintragen …“ speichert sie am Arbeitgeber; ändern "
                     "lässt sie sich jederzeit in der Karte im Zahnrad des Arbeitgebers. „Nicht mehr fragen“ lässt "
                     "die Person offen (zurückholen unter „Verworfen“ mit „Wieder fragen“).",
             "leer": "Bei allen Arbeitgebern ist die Person eingetragen.", "eintraege": eintraege, "verworfen": verworfen}

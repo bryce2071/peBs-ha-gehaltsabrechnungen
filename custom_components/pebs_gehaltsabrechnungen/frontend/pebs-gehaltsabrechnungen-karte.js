@@ -13,7 +13,7 @@
  */
 (() => {
   const TAG = "pebs-gehaltsabrechnungen-karte";
-  const VERSION = "1.22.0";
+  const VERSION = "1.23.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_gehaltsabrechnungen";
   const HERKUNFT = "peBs Gehaltsabrechnungen";
@@ -4159,7 +4159,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
-        "<b>Für wen? (neu in 1.22):</b> Ist bei einem Arbeitgeber noch keine Person eingetragen, fragt der Persönliche Assistent einmal unter „Zu tun“ › „Zu entscheiden“ › „Gehalt: Wessen Abrechnungen sind das?“. Hier steht am Arbeitgeber dann die orange Marke <b>Für wen?</b> – ein Tipp springt direkt zu dieser Frage. Dort wählst du die Person oder „Nicht mehr fragen“. Ändern lässt sich die Person weiter im Zahnrad des Arbeitgebers.",
+        "<b>Für wen? (neu in 1.22):</b> Ist bei einem Arbeitgeber noch keine Person eingetragen, fragt der Persönliche Assistent einmal unter „Zu tun“ › „Zu entscheiden“ › „Gehalt: Wessen Abrechnungen sind das?“. Hier steht am Arbeitgeber dann die orange Marke <b>Für wen?</b> – ein Tipp springt direkt zu dieser Frage. Dort stehen die Abrechnungen und Lohnsteuerbescheinigungen, um die es geht, jede mit „Dokument anzeigen“ (neu in 1.23); mit „Person eintragen …“ ist die neueste gleich offen über dem Feld. Dann wählst du die Person oder „Nicht mehr fragen“. Ändern lässt sich die Person weiter im Zahnrad des Arbeitgebers.",
         "<b>Sprung direkt zum Monat (neu in 1.21):</b> „Im Assistenten“ an einem fehlenden Monat öffnet im peBs Assistenten unter „Zu entscheiden“ nicht mehr nur die Liste „Fehlende Gehaltsabrechnungen“, sondern springt zu genau diesem Monat – der Eintrag ist dort umrandet. „Zurück zu den Gehaltsabrechnungen“ führt wieder hierher. Braucht peBs Assistent ab 1.114. „Deaktivieren“ am Arbeitgeber und „Korrigieren“ bleiben hier – das sind Einstellungen und Korrekturen, keine Fragen.",
         "<b>Kleines Fragezeichen am Abschnitt (neu in 1.20):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift: beim Vergleich mit der Lohnsteuerbescheinigung („Was wird verglichen?“), bei der Liste der Lohnsteuerbescheinigungen und bei den Meldungen zur Sozialversicherung. Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte und die Einstellungen.",
         "<b>Fragezeichen und Zahnrad (neu in 1.19):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
