@@ -591,6 +591,7 @@ def auswerten(dokumente: list[dict[str, Any]], sp: dict[str, Any], konto: dict[s
         info: dict[str, Any] = {
             "key": key, "name": name, "paperless_name": paperless_name, "person": e["person"], "aus": e["aus"],
             "person_egal": e["person_egal"],
+            **_person_erkannt(e["person"], [*docs, *lstb]),  # ab 1.24.0: erst selbst nachsehen, dann fragen
             "beginn": e["beginn"], "ende": e["ende"], "zahlung": e["zahlung"], "gleich": e["gleich"],
             "suchwort": e["suchwort"] or ("" if ag_schluessel(paperless_name or name) in ALLGEMEIN
                                           else suchwort_vorschlag(paperless_name or name)),
@@ -1330,6 +1331,18 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
             "vorschlaege": vorschlaege, "konto_wartet": konto_wartet}
 
 
+def _person_erkannt(hand: str, docs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ab 1.24.0 (Nutzer, 2.1.2027: „wenn da der Name drauf steht, warum fragst du mich da und guckst nicht selbst?“):
+    Steht auf den Dokumenten eines Arbeitgebers genau eine Person aus dem Haushalt, gilt sie ohne Frage. Von Hand
+    Eingetragenes geht vor. Mehrere Namen → `person_namen` für die Frage."""
+    if hand:
+        return {"person": hand, "person_auto": False, "person_namen": []}
+    namen = sorted({n for d in docs if d.get("art") != "ignorieren" for n in d.get("personen") or []}, key=str.casefold)
+    if len(namen) == 1:
+        return {"person": namen[0], "person_auto": True, "person_namen": namen}
+    return {"person": "", "person_auto": False, "person_namen": namen}
+
+
 PERSON_GRUPPE = "person"
 PERSON_REST = "rest"  # Zeile „Weitere N Dokumente“ – der Kern ergänzt den Sprung in den Tab „Gehalt“
 PERSON_ZEILEN = 8  # so viele Dokumente stehen einzeln im Eintrag
@@ -1389,15 +1402,19 @@ def person_gruppe(arbeitgeber: list[dict[str, Any]], wirksam: list[dict[str, Any
         eintraege.append({
             "id": f"p:{a['key']}", "titel": f"{a['name']}: Wessen Abrechnungen sind das?", "unter": " · ".join(teile),
             **_person_dokumente(a["key"], wirksam),
-            "hinweis": "Bei diesem Arbeitgeber ist noch keine Person eingetragen. Mit der Person steht der Name in der "
-                       "Karte am Arbeitgeber – wichtig, sobald mehrere im Haushalt Gehalt bekommen.",
+            "hinweis": (f"Auf den Dokumenten stehen mehrere Namen aus dem Haushalt: {', '.join(a['person_namen'])}. "
+                        "Wem gehören sie?" if a.get("person_namen") else
+                        "Auf keinem der Dokumente ließ sich ein Name aus dem Haushalt lesen (meist ein Scan ohne "
+                        "erkannten Text) – deshalb die Frage.")
+                       + " Die Person steht danach in der Karte am Arbeitgeber.",
             "felder": [{"key": "person", "name": "Person", "typ": "text", "pflicht": True, "wert": "",
                         "hinweis": "Vorname genügt"}],
             "aktionen": [{"key": "person", "name": "Person eintragen …", "icon": "mdi:account-check-outline",
                           "formular": True, "haupt": True},
                          {"key": "egal", "name": "Nicht mehr fragen", "icon": "mdi:close"}]})
     return {"key": PERSON_GRUPPE, "titel": "Gehalt: Wessen Abrechnungen sind das?", "icon": "mdi:account-question-outline",
-            "text": "Arbeitgeber, bei denen noch keine Person eingetragen ist – gefragt wird einmal je Arbeitgeber (bei "
+            "text": "Den Namen liest peBs Gehaltsabrechnungen selbst von den Dokumenten und trägt die Person ein. Gefragt wird "
+                    "nur, wenn keiner oder mehrere zu finden sind – einmal je Arbeitgeber (bei "
                     "zwei Personalnummern je Reihe).\nDarunter stehen die Dokumente, um die es geht: „Dokument "
                     "anzeigen“ öffnet jedes in seiner Zeile; mit „Person eintragen …“ steht das neueste gleich offen über dem "
                     "Feld.\n„Person eintragen …“ speichert sie am Arbeitgeber; ändern "
@@ -2148,6 +2165,9 @@ def diagnose(dokumente: list[dict[str, Any]], erg: dict[str, Any]) -> dict[str, 
             st = (s.get("lstb") or {}).get("status") or "?"
             lstb_vergleich[st] = lstb_vergleich.get(st, 0) + 1
     return {
+        "personen_erkannt": {"dokumente": sum(1 for d in dokumente if d.get("personen")),
+                             "arbeitgeber_selbst": sum(1 for a in erg.get("arbeitgeber") or [] if a.get("person_auto")),
+                             "arbeitgeber_offen": sum(1 for a in erg.get("arbeitgeber") or [] if not a.get("person"))},
         "abrechnungen": len(abr), "ohne_text": sum(1 for d in abr if d.get("leer")),
         "felder_erkannt": felder, "wege": quellen,
         "mit_jahreswerten": sum(1 for d in abr if d.get("jahr")), "monat_aus": monat_quelle, "arten": arten,

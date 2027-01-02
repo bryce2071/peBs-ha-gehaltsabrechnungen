@@ -69,7 +69,7 @@ def _karten(knoten: Any, tiefe: int = 0) -> Any:
                 yield from _karten(wert, tiefe + 1)
 
 
-def _lesen_sync(meta: dict[str, Any], text: str, heute: Any) -> dict[str, Any]:
+def _lesen_sync(meta: dict[str, Any], text: str, heute: Any, namen: list[str] | None = None) -> dict[str, Any]:
     """Ein Dokument lesen (läuft im Hintergrund-Thread) → Eintrag für den Speicher."""
     if meta["doc_art"] == "lstb":
         r = lesen.lstb_lesen(text, meta["titel"], meta["datum"], heute)
@@ -82,6 +82,8 @@ def _lesen_sync(meta: dict[str, Any], text: str, heute: Any) -> dict[str, Any]:
         r = lesen.abrechnung_lesen(text, meta["titel"], meta["datum"], heute)
         teil = {k: r[k] for k in ("werte", "jahr", "quelle", "monat", "monat_quelle", "art", "leer", "kandidaten", "pnr",
                                   "pnr_ende")}
+    if namen:  # ab 1.24.0: wer auf dem Dokument steht (nur Namen aus dem Haushalt)
+        teil["personen"] = lesen.personen_im_text(text, meta.get("titel") or "", namen)
     return {**meta, **teil, "v": LESER_VERSION}
 
 
@@ -200,18 +202,20 @@ class Kern:
         r = await quellen.paperless_dokumente(self.hass, zugang, einst["typen"], einst["typen_lstb"])
         gelesen = self.sp["gelesen"]
         neu: list[dict[str, Any]] = []
+        haushalt_da = bool(self._personen_namen())
         for d in r["dokumente"]:
             g = gelesen.get(str(d["id"]))
             if g is None or g.get("v") != LESER_VERSION or g.get("geaendert") != d["geaendert"] \
-                    or g.get("doc_art") != d["doc_art"]:
+                    or g.get("doc_art") != d["doc_art"] or ("personen" not in g and haushalt_da):
                 neu.append(d)
             else:
                 g.update({k: d[k] for k in _META})
         neu.sort(key=lambda d: (d["geaendert"], d["id"]), reverse=True)
         heute = dt_util.now().date()
+        namen = self._personen_namen()
         for d in neu[:NEU_LESEN_JE_LAUF]:
             text = await quellen.paperless_text(self.hass, zugang, d["id"])
-            gelesen[str(d["id"])] = await self.hass.async_add_executor_job(_lesen_sync, d, text, heute)
+            gelesen[str(d["id"])] = await self.hass.async_add_executor_job(_lesen_sync, d, text, heute, namen)
         self._weiter_lesen = len(neu) > NEU_LESEN_JE_LAUF
         if r["vollstaendig"]:
             da = {str(d["id"]) for d in r["dokumente"]}

@@ -4,7 +4,7 @@ from datetime import date
 
 from conftest import abrechnung, bescheinigung, gutschrift
 
-from custom_components.pebs_gehaltsabrechnungen import logik
+from custom_components.pebs_gehaltsabrechnungen import lesen, logik
 
 HEUTE = date(2026, 12, 17)
 AG = "musterfirma"
@@ -495,3 +495,21 @@ def test_wessen_abrechnungen_zeigt_die_dokumente():
     e = eintrag(logik.auswerten(docs, sp, None, HEUTE), "person", f"p:{AG}")
     assert [r.get("paperless_id") for r in e["details"]] == [10, 9, 8, 7, 6, 5, 4, 1, None]
     assert e["details"][-1]["id"] == logik.PERSON_REST and "2 Dokumente" in e["details"][-1]["titel"]
+
+
+def test_person_steht_auf_dem_dokument():
+    """Ab 1.24.0: erst selbst nachsehen – gefragt wird nur ohne oder mit mehreren Namen."""
+    namen = ["Mia", "Paul Muster"]
+    assert lesen.personen_im_text("Frau\nMIA MUSTER\nPaul-Weg 3", "", namen) == ["Mia"]
+    assert lesen.personen_im_text("Ansprechpartner: Paul Beispiel\nMiami", "", namen) == []
+    assert lesen.personen_im_text("", "Gehaltsabrechnung_Paul_2026", namen) == ["Paul Muster"]
+    docs = [{**abrechnung(m, f"2026-{m:02d}"), "personen": ["Mia"] if m < 3 else []} for m in range(1, 4)]
+    sp = sp_leer()
+    erg = logik.auswerten(docs, sp, None, HEUTE)
+    a = next(x for x in erg["arbeitgeber"] if x["key"] == AG)
+    assert a["person"] == "Mia" and a["person_auto"] and not eintrag(erg, "person", f"p:{AG}")
+    docs[2]["personen"] = ["Paul Muster"]
+    assert "Mia, Paul Muster" in eintrag(logik.auswerten(docs, sp, None, HEUTE), "person", f"p:{AG}")["hinweis"]
+    logik.arbeitgeber_setzen(sp, {"key": AG, "person": "Paul Muster"})
+    a = next(x for x in logik.auswerten(docs, sp, None, HEUTE)["arbeitgeber"] if x["key"] == AG)
+    assert a["person"] == "Paul Muster" and not a["person_auto"]

@@ -405,6 +405,28 @@ _PNR = re.compile(r"pers(?:onal)?\.?[\s-]*(?:nr|nummer)\.?\s*[:.]?\s*(\d{2,10})\
                   re.IGNORECASE)
 
 
+# Zeilen, in denen ein Vorname nicht den Empfänger meint (Personalabteilung, Geschäftsführung …)
+_FREMDER_NAME = re.compile(r"ansprechpartner|sachbearbeit|bearbeiter|gesch[äa]e?ftsf[üu]e?hr|vorstand|aufsichtsrat|kontakt|"
+                           r"r[üu]e?ckfragen|abteilung|telefon|\btel\b|e-?mail|@|unterschrift|gez\.", re.IGNORECASE)
+
+
+def personen_im_text(text: str, titel: str, namen: list[str]) -> list[str]:
+    """Ab 1.24.0: Wer aus dem Haushalt steht auf dem Dokument? Gesucht wird der Vorname der Personen aus Home
+    Assistant als ganzes Wort (nicht in „Peter-Muster-Straße“), ohne Zeilen mit Ansprechpartnern; der Titel in
+    Paperless zählt mit."""
+    zeilen = [z for z in [str(titel or "").replace("_", " "), *str(text or "").splitlines()]
+              if z.strip() and not _FREMDER_NAME.search(z)]
+    aus = []
+    for name in namen:
+        vorname = (name.split() or [""])[0]
+        if len(vorname) < 3:
+            continue
+        muster = re.compile(rf"(?<![\w-]){re.escape(vorname)}(?![\w-])", re.IGNORECASE)
+        if any(muster.search(z) for z in zeilen):
+            aus.append(name)
+    return aus
+
+
 def personalnummer(text: str) -> tuple[str, str]:
     """Personalnummer – nur als Kennzeichen (Prüfsumme) und die letzten zwei Ziffern, nie die Nummer selbst."""
     m = _PNR.search("\n".join(_zeilen(text)[:60]))

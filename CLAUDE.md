@@ -327,6 +327,11 @@ Wunsch des Nutzers vom 1.1.2027: die Frage „Für wen?“ überall im Persönli
   Sprung in den Tab „Gehalt“ mitgibt). Regel für alle peBs-Integrationen: Jede Frage im Assistenten bringt die
   Dokumente bzw. Einträge mit, um die es geht – nie nur Name und Anzahl. Test:
   `test_wessen_abrechnungen_zeigt_die_dokumente`.
+- Ab 1.24.0 erst selbst nachsehen, dann fragen (Nutzer, 2.1.2027; Regel für alle peBs-Integrationen):
+  `lesen.personen_im_text` sucht die Vornamen der HA-Personen im Text und Titel (ohne Zeilen mit Ansprechpartnern), Feld
+  `personen` je Dokument (`LESER_VERSION` 5 liest alles einmal neu); `logik._person_erkannt`: genau ein Name je
+  Arbeitgeber → `person` mit `person_auto`, keine Frage; von Hand geht vor; mehrere → Frage nennt sie. Anzahlen in
+  `diagnose` unter `personen_erkannt`. Test: `test_person_steht_auf_dem_dokument`.
 - Aktionen: `person` (Formular, Feld `person`), `egal` („Nicht mehr fragen“ → Feld `person_egal` am Arbeitgeber, steht
   dann unter „Verworfen“ mit `wiederherstellen`). `logik.person_entscheiden` speichert über `arbeitgeber_setzen`.
 - `kern` macht aus dem Textfeld eine Auswahl mit den Personen aus Home Assistant (`_personen_namen`), wenn es welche gibt.
