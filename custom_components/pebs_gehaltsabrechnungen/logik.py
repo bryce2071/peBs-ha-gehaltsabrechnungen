@@ -1023,6 +1023,34 @@ def _abrechnungen_felder(dokumente: list[dict[str, Any]], gutschriften: list[dic
     return aus
 
 
+def _nachbarn(ag: str, zeilen: list[dict[str, Any]], *, monat: str = "", jahr: str = "",
+              gutschriften: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Ab 1.24.1: Was es zu etwas Fehlendem gibt (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit) – bei einem
+    Monat die Abrechnung davor und danach und die Gutschrift, bei einer Jahresbescheinigung alle Abrechnungen des Jahres."""
+    mit = []
+    for z in sorted((z for z in zeilen if z["ag"] == ag), key=lambda z: z["monat"]):
+        docs = [d for d in z.get("dokumente") or [] if d.get("art") != "ignorieren" and d.get("id")]
+        if docs:
+            mit.append((z["monat"], docs))
+    if jahr:
+        mit = [x for x in mit if x[0][:4] == str(jahr)][::-1]
+    else:
+        mit = [*[x for x in mit if x[0] < monat][-1:], *[x for x in mit if x[0] > monat][:1]]
+    zeilen_d = [{"id": f"dok:{d['id']}", "datum": str(d.get("datum") or "")[:10], "titel": f"Gehaltsabrechnung {monat_name(m)}",
+                 "text": d.get("titel") or "", "paperless_id": d["id"],
+                 "angaben": [[FELD_NAMEN[f], _euro((d.get("werte") or {})[f])] for f in ("brutto", "netto", "auszahlung")
+                             if isinstance((d.get("werte") or {}).get(f), (int, float))]} for m, docs in mit for d in docs]
+    gut = _abrechnungen_felder([], gutschriften or [])
+    alle = [*zeilen_d, *(gut.get("details") or [])]
+    if not alle:
+        return {"tabelle_titel": "Was bekannt ist", "tabelle": [
+            {"name": "Abrechnungen dazu", "wert": "keine vorhanden"}, {"name": "Gutschrift auf dem Konto", "wert": "keine gefunden"}]}
+    teile = [f"Abrechnungen {jahr}" if jahr else "Abrechnung davor und danach" if len(mit) > 1 else "Nächste vorhandene Abrechnung"
+             if mit else "", "Gutschrift auf dem Konto" if gut.get("details") else ""]
+    return {"details": alle, "details_titel": " und ".join(x for x in teile if x),
+            **({"bezuege": gut["bezuege"]} if gut.get("bezuege") else {})}
+
+
 LEER_GRUND = "Kein Text in Paperless (Scan ohne Texterkennung oder PDF mit Passwort?)."
 
 
@@ -1105,6 +1133,7 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
                 if k.get("status") == "gutschrift" else ""
             fehlt.append({"id": f"f:{z['ag']}:{m}", "datum": monatsende(m).isoformat(),
                           "titel": f"Gehaltsabrechnung {monat_name(m)}", "unter": f"{name} · fehlt",
+                          **_nachbarn(z["ag"], zeilen, monat=m, gutschriften=k.get("buchungen") or []),
                           "hinweis": " ".join(x for x in (gut, "Hochladen – oder sagen, dass es für diesen Monat keine "
                                                               "gibt (z. B. Elternzeit, unbezahlter Urlaub).") if x),
                           "aktionen": [HOCHLADEN,
@@ -1166,6 +1195,7 @@ def _offene(arbeitgeber: list[dict[str, Any]], zeilen: list[dict[str, Any]], sum
             if lv.get("status") == "fehlt":
                 fehlt.append({"id": f"l:{a['key']}:{j}", "datum": f"{int(j) + 1}-02-28",
                               "titel": f"Lohnsteuerbescheinigung {j}", "unter": f"{a['name']} · fehlt",
+                              **_nachbarn(a["key"], zeilen, jahr=str(j)),
                               "hinweis": "Kommt bis Ende Februar vom Arbeitgeber (Ausdruck der elektronischen "
                                          "Lohnsteuerbescheinigung). Damit lassen sich die Jahressummen prüfen.",
                               "aktionen": [HOCHLADEN, {"key": "ohne", "name": "Gibt es nicht",

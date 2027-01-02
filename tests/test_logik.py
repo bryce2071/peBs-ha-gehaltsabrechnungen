@@ -157,6 +157,7 @@ def test_bescheinigung_fehlt_und_weicht_ab():
     erg = logik.auswerten(docs, sp, None, date(2026, 3, 2))
     e = eintrag(erg, "fehlt", f"l:{AG}:2025")
     assert e and erg["summen"][AG]["2025"]["lstb"]["status"] == "fehlt"
+    assert e["details"][0]["paperless_id"] and "Dezember" in e["details"][0]["titel"]  # ab 1.24.1
     assert logik.entscheiden(sp, erg, "fehlt", e["id"], "ohne", {}, "z")["ok"]
     assert logik.auswerten(docs, sp, None, date(2026, 3, 2))["summen"][AG]["2025"]["lstb"]["status"] == "ohne"
     assert logik.auswerten(docs, sp_leer(), None, date(2026, 2, 20))["summen"][AG]["2025"]["lstb"]["status"] == "kommt"
@@ -513,3 +514,15 @@ def test_person_steht_auf_dem_dokument():
     logik.arbeitgeber_setzen(sp, {"key": AG, "person": "Paul Muster"})
     a = next(x for x in logik.auswerten(docs, sp, None, HEUTE)["arbeitgeber"] if x["key"] == AG)
     assert a["person"] == "Paul Muster" and not a["person_auto"]
+
+
+def test_fehlendes_bringt_mit_was_es_gibt():
+    """Ab 1.24.1: zu einem fehlenden Monat die Abrechnung davor und danach – keine Frage ohne Belege."""
+    erg = logik.auswerten([d for d in jahr_2025() if "2025-05" not in str(d)], sp_leer(), None, date(2026, 1, 10))
+    offen = [e for g in erg["entscheidungen"] for e in g["eintraege"]]
+    z = [{"ag": "a", "monat": "2025-04", "dokumente": [{"id": 4, "werte": {"netto": 1.0}}]},
+         {"ag": "a", "monat": "2025-06", "dokumente": [{"id": 6}]}, {"ag": "b", "monat": "2025-05", "dokumente": [{"id": 9}]}]
+    n = logik._nachbarn("a", z, monat="2025-05", gutschriften=[{"id": "x", "datum": "2025-05-30", "betrag": 1.0}])
+    assert [d.get("paperless_id") for d in n["details"]] == [4, 6, None] and n["bezuege"] == ["buchung:x"]
+    assert logik._nachbarn("c", z, monat="2025-05")["tabelle"]
+    assert all(any(e.get(f) for f in ("details", "tabelle", "paperless_id")) for e in offen)

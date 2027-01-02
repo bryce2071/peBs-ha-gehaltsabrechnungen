@@ -339,3 +339,6 @@ Wunsch des Nutzers vom 1.1.2027: die Frage „Für wen?“ überall im Persönli
 - Karte: am Arbeitgeber-Kopf die orange Marke „Für wen?“ (`_personFragen`), Sprung mit
   `zumAssistenten|person|p:<key>`. Die Person bleibt im Zahnrad des Arbeitgebers änderbar.
 - Tests: `tests/test_logik.py::test_wessen_abrechnungen_im_assistenten`.
+
+- Ab 1.24.1: Auch Fehlendes bringt mit, was es gibt (`logik._nachbarn`): fehlender Monat → Abrechnung davor und danach und die
+  Gutschrift, fehlende Lohnsteuerbescheinigung → alle Abrechnungen des Jahres. Test: `test_fehlendes_bringt_mit_was_es_gibt`.
